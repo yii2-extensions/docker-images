@@ -5,7 +5,7 @@ All notable changes to this project will be documented in this file.
 The format is based on [Conventional Commits](https://www.conventionalcommits.org/en/v1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## v2.5.0 Under development
+## v2.5.0 November 30, 2026
 
 - ci: update reusable workflows to yii2-framework/actions `v2.0.8` and use the bundled quality defaults.
 
