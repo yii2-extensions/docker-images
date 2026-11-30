@@ -13,9 +13,6 @@
     <a href="https://github.com/yii2-extensions/docker-images/actions/workflows/build.yml" target="_blank">
         <img src="https://img.shields.io/github/actions/workflow/status/yii2-extensions/docker-images/build.yml?style=for-the-badge&label=Build&logo=github" alt="Build">
     </a>
-    <a href="https://github.com/yii2-extensions/docker-images/actions/workflows/security.yml" target="_blank">
-        <img src="https://img.shields.io/github/actions/workflow/status/yii2-extensions/docker-images/security.yml?style=for-the-badge&label=Security&logo=github" alt="Security">
-    </a>
 </p>
 
 <p align="center">
@@ -333,11 +330,15 @@ Continuous integration:
 
 Practical guides for selecting images, running Yii applications, and validating containers.
 
-- 📚 [Installation Guide](docs/installation.md): image tags, application mounts, and startup.
-- ⚙️ [Configuration Guide](docs/configuration.md): environment variables, ports, and permissions.
-- 💡 [Usage Examples](docs/examples.md): Compose, CLI commands, and application images.
+- 📚 [Installation Guide](https://github.com/yii2-extensions/docker-images/blob/main/docs/installation.md): image tags,
+  application mounts, and startup.
+- ⚙️ [Configuration Guide](https://github.com/yii2-extensions/docker-images/blob/main/docs/configuration.md):
+  environment variables, ports, and permissions.
+- 💡 [Usage Examples](https://github.com/yii2-extensions/docker-images/blob/main/docs/examples.md): Compose, CLI
+  commands, and application images.
 - 🔄 [Upgrading from v1](#upgrading-from-v1)
-- 🧪 [Testing Guide](docs/testing.md): isolated image checks and application validation.
+- 🧪 [Testing Guide](https://github.com/yii2-extensions/docker-images/blob/main/docs/testing.md): isolated image checks
+  and application validation.
 
 The guides are published at <https://yii2-framework.github.io/docs/development-tools/docker/>.
 
@@ -348,13 +349,15 @@ of a page by appending `index.md` to its URL. The
 [AI agents guide](https://yii2-framework.github.io/docs/project/ai-agents/) covers skill installation, client setup and
 verification.
 
-- 🤖 [`yii2-docker-environment` skill](docs/agents.md): Docker environment.
+- 🤖 [`yii2-docker-environment` skill](https://github.com/yii2-extensions/docker-images/blob/main/docs/agents.md): image
+  selection, host UID permissions, HTTP/HTTPS and health checks, debugging, and isolated validation and cleanup of a
+  local Yii environment that runs these images.
 - 🧭 [`yii2-framework` skill](https://yii2-framework.github.io/docs/guide/skills/yii2-framework/): Yii 22.0 application
   conventions.
 
 The hosted documentation covers Yii 22.0. If it does not match the installed revision or is unavailable, use the
-[repository guides](#documentation), the [skill source](skills/yii2-docker-environment/SKILL.md), the source PHPDoc and
-the [changelog](CHANGELOG.md).
+[repository guides](#documentation), the [skill source](skills/yii2-docker-environment/SKILL.md), the source
+configuration and the [changelog](CHANGELOG.md).
 
 ## Package information
 
@@ -363,6 +366,17 @@ the [changelog](CHANGELOG.md).
 ## Project status
 
 [![Quality](https://img.shields.io/github/actions/workflow/status/yii2-extensions/docker-images/quality.yml?style=for-the-badge&label=Quality&logo=github)](https://github.com/yii2-extensions/docker-images/actions/workflows/quality.yml)
+
+## Security
+
+[![OpenSSF Scorecard](https://api.scorecard.dev/projects/github.com/yii2-extensions/docker-images/badge?style=for-the-badge)](https://scorecard.dev/viewer/?uri=github.com/yii2-extensions/docker-images)
+[![Zizmor](https://img.shields.io/github/actions/workflow/status/yii2-extensions/docker-images/security.yml?style=for-the-badge&label=Zizmor&logo=github)](https://github.com/yii2-extensions/docker-images/actions/workflows/security.yml)
+
+## Built with AI
+
+[![Built with Claude Code](https://img.shields.io/badge/Built%20with-Claude%20Code-D97757.svg?style=for-the-badge&logo=claude&logoColor=white)](https://claude.com/claude-code)
+[![Built with Codex](https://img.shields.io/badge/Built%20with-Codex-10A37F.svg?style=for-the-badge&logo=openaigym&logoColor=white)](https://openai.com/codex)
+[![Reviewed by CodeRabbit](https://img.shields.io/badge/Reviewed%20by-CodeRabbit-FF570A.svg?style=for-the-badge&logo=coderabbit&logoColor=white)](https://www.coderabbit.ai)
 
 ## Our social networks
 

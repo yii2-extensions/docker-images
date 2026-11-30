@@ -1,16 +1,17 @@
-# AI agents (if present)
-.codex
-.claude/*
-!.claude/skills/
-.claude/skills/*
-!.claude/skills/yii2-docker-environment
+# agents (if present)
+.agents
 
-# docker bake local overrides, read automatically by docker buildx bake when present
-docker-bake.override.hcl
-docker-bake.override.json
+# artifacts (if present)
+artifacts
 
-# environment file copied from .env.example
-.env
+# codecoverage (if present)
+code_coverage
+
+# codeception (if present)
+c3.php
+
+# composer
+composer.lock
 
 # gitHub copilot config (if present)
 .github/agents/**
@@ -20,17 +21,57 @@ docker-bake.override.json
 .github/prompts/**
 .github/skills/**
 
+# local ai agent, editor, and github cli config (if present)
+.claude
+.codex
+.config
+
+# local environment files
+.env
+.env.*
+!.env.example
+
 # mac ds_store (if present)
 .DS_Store
+
+# netbeans project (if present)
+nbproject
+
+# node_modules (if present)
+node_modules
 
 # phpstorm project (if present)
 .idea
 
+# phpactor (if present)
+.phpactor.*
+
+# phpunit (if present)
+.phpunit.cache
+.phpunit.result.cache
+
 # private maintainer files (if present)
 /internal/
+
+# report (if present)
+reports
+
+# stryker (if present)
+.stryker-tmp
+
+# vagrant (if present)
+.vagrant
+
+# vendor
+vendor
 
 # vscode project (if present)
 .vscode
 
 # windows thumbnail cache (if present)
 Thumbs.db
+
+# zend studio for eclipse project (if present)
+.buildpath
+.project
+.settings

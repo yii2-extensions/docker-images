@@ -1,0 +1,4 @@
+interface:
+  display_name: "Yii2 Docker Environment"
+  short_description: "Set up and validate Yii apps on these Docker images"
+  default_prompt: "Use $yii2-docker-environment to select an image and validate a local Yii environment in isolation."
