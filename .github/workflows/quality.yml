@@ -11,6 +11,9 @@ permissions:
 jobs:
   quality:
     uses: yii2-framework/actions/.github/workflows/quality.yml@1a1132f393d2572abaf9cc1fe75c5c86fce8c211 # v2.0.8
+    with:
+      # Literal suffix in the Apache rewrite pattern.
+      codespell-ignore-words-list: cript
 
   hadolint:
     name: Hadolint
