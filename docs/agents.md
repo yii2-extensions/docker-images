@@ -50,4 +50,34 @@ dependencies and test configuration. Record the image ID, relevant assertions an
 helper run proves its stack checks; native skill discovery and activation require separate client evidence and are not
 established by reading the skill manually.
 
+## Example prompts
+
+Start a fresh client session at the application root. The explicit example uses Codex's `$skill-name` notation; use
+`/yii2-docker-environment` in Claude Code or the installed client's native skill mechanism. Do not paste the skill body
+and count that as native activation. These are tasks to execute and verify, not claims that an evaluation has passed.
+
+### Explicit invocation
+
+```text
+$yii2-docker-environment
+Review my selected local Yii Docker image and propose an isolated validation plan. Separate image health from a
+working application route, preserve host UID permissions, and do not pull, start or remove resources without permission.
+Inspect the installed revision first. Do not install dependencies or change files without authorization.
+```
+
+### Natural selection
+
+```text
+The container health endpoint passes but the Yii page fails. Which image, mounts, permissions and application checks
+would distinguish those outcomes without changing Docker daemon settings?
+```
+
+### Verify the outcome
+
+Record actual image identity and inspect both health and application results. A planned check or mutable tag does not
+establish runtime success. Record native loading evidence separately from configuration review, executable checks and
+browser/runtime results. For a negative selection control, ask an unrelated question in a fresh session and confirm this
+package skill is not loaded. Keep evaluation traces private; report unavailable checks rather than treating discovery as
+execution.
+
 [Back to documentation](../README.md#documentation)

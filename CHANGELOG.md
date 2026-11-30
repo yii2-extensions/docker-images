@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## v2.5.0 Under development
 
+- ci: update reusable workflows to yii2-framework/actions `v2.0.8` and use the bundled quality defaults.
+
 ## v2.4.0 October 22, 2026
 
 - ci: update workflows to `yii2-framework/actions` `v2.0.1` pinned to its release commit.

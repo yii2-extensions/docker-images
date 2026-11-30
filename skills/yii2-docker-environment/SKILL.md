@@ -65,6 +65,21 @@ verify writable state, then run only the application's defined checks. `/health`
 application or database. `PHP_*` pool settings need a Web request check; CLI PHP has its own INI. Xdebug coverage
 requires `dev`/`full` plus the application's test runner. Separate direct helper results from native skill activation.
 
+## Intended behavior
+
+These defaults look like faults but are image contracts; report them instead of working around them:
+
+- `/__health` answers loopback requests only, so a request through a published port gets 403. The public endpoint is
+  `HEALTHCHECK_PATH` (default `/health`) unless `ENABLE_HEALTH_ENDPOINT=false`.
+- Web requests cannot call `exec`, `passthru`, `shell_exec`, `system`, `proc_open` or `popen`: `PHP_DISABLE_FUNCTIONS`
+  applies to the PHP-FPM master. CLI PHP is not restricted by it.
+- `prod` skips `composer install` at startup unless `SKIP_COMPOSER_INSTALL=false`; an existing `vendor/` is kept unless
+  `FORCE_COMPOSER_INSTALL=true`.
+- A failed Composer install or an unreachable service is logged and startup continues, because `FAIL_ON_COMPOSER_ERROR`
+  and `FAIL_ON_SERVICE_TIMEOUT` default to `false`; `FAIL_ON_MIGRATION_ERROR` defaults to `true`.
+- The image runs as `www-data`. With another UID the entrypoint cannot change ownership, so the application directory
+  must already be writable by that user; root initialization is an explicit `--user root` choice.
+
 ## Clean up and report
 
 Track every resource created for the task. Stop and remove only those containers and any explicitly disposable
