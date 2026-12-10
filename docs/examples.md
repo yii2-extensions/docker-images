@@ -48,10 +48,12 @@ stops.
 
 The `fpm` flavor serves nothing over HTTP. The web server in front of it, in its own container on the same network,
 serves the files of the public directory and passes the entry script over FastCGI to port 9000; it must see the
-application at the same path as PHP-FPM, `/app`, and must not pass any other PHP file. The
-[README](../README.md#php-fpm-behind-nginx) has a Compose file and an nginx server block for `nginx/nginx-unprivileged`,
-which runs without root on port 8080; the official `nginx` image works with the same server block on port 80. Keep port
-9000 unpublished.
+application at the same path as PHP-FPM, `APP_BASE_DIR` (`/app` by default), with `APP_PUBLIC_DIR` under it as its
+document root, and must not pass any other PHP file. The [README](../README.md#php-fpm-behind-nginx) has a Compose file
+and an nginx server block for `nginx/nginx-unprivileged`, which runs without root on port 8080. The official `nginx`
+image works with the same server block and the same port mapping (`8080` inside the container); to serve on port 80
+inside the container, change both the `listen` directive and the container side of the mapping (`127.0.0.1:8080:80`).
+Keep port 9000 unpublished.
 
 ```bash
 docker compose exec app php -v

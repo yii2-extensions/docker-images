@@ -22,6 +22,8 @@ const FCGI_PARAMS = 4;
 const FCGI_STDIN = 5;
 const FCGI_STDOUT = 6;
 const FCGI_RESPONDER = 1;
+// Largest content of one record: its length field has 16 bits
+const FCGI_MAX_CONTENT = 0xFFFF;
 
 function fail(string $message): never
 {
@@ -29,10 +31,37 @@ function fail(string $message): never
     exit(1);
 }
 
-// One record of request 1, without padding.
+// One record of request 1, without padding; the content must fit its 16-bit length field.
 function record(int $type, string $content): string
 {
+    if (strlen($content) > FCGI_MAX_CONTENT) {
+        fail('a FastCGI record cannot hold ' . strlen($content) . ' bytes');
+    }
+
     return pack('CCnnCx', 1, $type, 1, strlen($content), 0) . $content;
+}
+
+// The FCGI_PARAMS stream of the pairs, then its empty end record. A stream may span several records; PHP-FPM reads the
+// pairs of each record on their own, so the records are split between pairs, never inside one.
+function params_stream(array $pairs): string
+{
+    $stream = '';
+    $content = '';
+
+    foreach ($pairs as $pair) {
+        if ($content !== '' && strlen($content) + strlen($pair) > FCGI_MAX_CONTENT) {
+            $stream .= record(FCGI_PARAMS, $content);
+            $content = '';
+        }
+
+        $content .= $pair;
+    }
+
+    if ($content !== '') {
+        $stream .= record(FCGI_PARAMS, $content);
+    }
+
+    return $stream . record(FCGI_PARAMS, '');
 }
 
 // One name-value pair of a FastCGI_PARAMS record.
@@ -87,7 +116,7 @@ if ($socket === false) {
     fail('PHP-FPM does not accept connections on ' . ADDRESS . ": {$error}");
 }
 
-$params = '';
+$pairs = [];
 
 foreach (
     [
@@ -100,12 +129,11 @@ foreach (
         'SERVER_PROTOCOL' => 'HTTP/1.1',
     ] as $name => $value
 ) {
-    $params .= pair($name, $value);
+    $pairs[] = pair($name, $value);
 }
 
 $request = record(FCGI_BEGIN_REQUEST, pack('nCx5', FCGI_RESPONDER, 0))
-    . record(FCGI_PARAMS, $params)
-    . record(FCGI_PARAMS, '')
+    . params_stream($pairs)
     . record(FCGI_STDIN, '');
 
 if (fwrite($socket, $request) !== strlen($request)) {

@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # Runs the public image contract tests (tests/run.sh) against every image of one PHP version on this runner, the images
-# of every flavor; tests/run.sh selects the tests of each image's flavor from its labels.
+# of every flavor; each run gets the flavor, PHP version and variant of its bake target, which the tests also compare
+# with the image's labels.
 #
 # Usage: .github/scripts/bake-test.sh <build|digest>
 #
@@ -54,17 +55,19 @@ fi
 
 bake_json="$("$docker_bin" buildx bake --print image)" || die "bake --print image failed."
 
-# One line per image target of this PHP version: name<TAB>variant<TAB>first tag<TAB>repository.
+# One line per image target of this PHP version: name<TAB>variant<TAB>first tag<TAB>repository<TAB>flavor. The flavor is
+# the Dockerfile target, which a bake file from before the flavors names `final` (the apache image).
 mapfile -t plan < <(jq -r --arg php "$BAKE_PHP" "${BAKE_JQ_REPOSITORY}"'
     .target | to_entries[] | select(.value.args.PHP_VERSION == $php)
     | "\(.key)\t\(.value.args.BUILD_TYPE)\t\(.value.tags[0])\t\(.value | repository)"
+        + "\t\(.value.target // "final" | if . == "final" then "apache" else . end)"
 ' <<<"$bake_json" | sort)
 [[ ${#plan[@]} -gt 0 ]] || die "No image target for PHP ${BAKE_PHP}."
 
 failed=()
 tested='{}'
 for entry in "${plan[@]}"; do
-    IFS=$'\t' read -r target variant tag repository <<<"$entry"
+    IFS=$'\t' read -r target variant tag repository flavor <<<"$entry"
     digest_target="digest-${target#image-}"
 
     reference="$tag"
@@ -75,8 +78,9 @@ for entry in "${plan[@]}"; do
         "$docker_bin" pull --quiet "$reference" >/dev/null || die "Cannot pull ${reference}."
     fi
 
-    # Builds with their own extension lists (per-version args in docker-bake.hcl) are checked against those lists.
-    env_args=(IMAGE_PHP_VERSION="$BAKE_PHP" IMAGE_VARIANT="$variant")
+    # The flavor, PHP version and variant come from the bake target, so the tests check the image's labels against
+    # them; builds with their own extension lists (per-version args in docker-bake.hcl) are checked against those lists.
+    env_args=(IMAGE_FLAVOR="$flavor" IMAGE_PHP_VERSION="$BAKE_PHP" IMAGE_VARIANT="$variant")
     for list in PHP_EXTENSIONS_PROD PHP_EXTENSIONS_DEV PHP_EXTENSIONS_FULL; do
         if value="$(jq -er --arg t "$target" --arg list "$list" '.target[$t].args[$list]' <<<"$bake_json")"; then
             env_args+=("${list}=${value}")

@@ -100,8 +100,10 @@ These defaults look like faults but are image contracts; report them instead of 
   runtime's grace period must exceed it by at least five seconds. That is a graceful stop, not a hang. The `fpm` flavor
   waits up to `PHP_FPM_PROCESS_CONTROL_TIMEOUT` (default 5 seconds) on `SIGQUIT`.
 - The `fpm` flavor answers no HTTP: requests reach it through the web server's FastCGI on port 9000, which must stay
-  unpublished, and that web server must see the application at the same path, `/app`. Its `healthcheck` asks PHP-FPM for
-  `PHP_FPM_PING_PATH`; the status page exists only with `ENABLE_FPM_STATUS=true`.
+  unpublished, and that web server must see the application at the same path as PHP-FPM, `APP_BASE_DIR` (default
+  `/app`), and serve `APP_PUBLIC_DIR` under it; a web server configured for `/app` sends script paths PHP-FPM cannot
+  find once `APP_BASE_DIR` moves. Its `healthcheck` asks PHP-FPM for `PHP_FPM_PING_PATH`; PHP-FPM answers the ping page,
+  and the status page with `ENABLE_FPM_STATUS=true`, to every FastCGI client, so the web server must not route them.
 - The `cli` flavor runs the command under `tini`, installs no Composer dependencies at startup unless
   `SKIP_COMPOSER_INSTALL=false`, has no health check, and keeps every PHP function (`PHP_DISABLE_FUNCTIONS` applies to
   PHP-FPM only). On `docker stop` a command without a `SIGTERM` handler ends with status 143.

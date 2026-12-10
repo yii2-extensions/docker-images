@@ -129,14 +129,17 @@ touched, apart from the build cache that the derived build leaves, as any build 
 
 In CI, the build workflow builds every PHP version on `linux/amd64` and `linux/arm64`, one job per version and
 architecture that builds the images of every flavor together (they share their extension stages), loads them on the
-runner and runs the suite against each flavor and variant; a failing test fails the build. The release workflow pushes
-each image by digest, into the package of its flavor, with its SBOM and provenance attestations, pulls that digest and
-runs the suite against it, and pushes manifest lists by digest only from the digests that passed; it fails when a
-planned or pushed manifest list holds any image or attestation other than those of the tested digests of its own target.
-It then signs those manifest lists (see [Verify an image](../README.md#verify-an-image)) and only then moves the tags to
-them, so no tag points to an unsigned list. bats-core is checked out at a pinned commit; the scripts are
-`.github/scripts/bake-test.sh`, `.github/scripts/bake-merge.sh`, `.github/scripts/release-sign.sh` and
-`.github/scripts/release-tag.sh`.
+runner and runs the suite against each flavor and variant; a failing test fails the build. The exception is an
+experimental PHP version, a release candidate such as 8.6 today: its jobs may fail without failing the workflow
+(`continue-on-error` in `bake.yml`) and its images are never published, so a passing workflow says nothing about its
+tests; read its jobs. Each run receives the flavor, PHP version and variant of its bake target, and the label tests
+compare them with the image's labels. The release workflow pushes each image by digest, into the package of its flavor,
+with its SBOM and provenance attestations, pulls that digest and runs the suite against it, and pushes manifest lists by
+digest only from the digests that passed; it fails when a planned or pushed manifest list holds any image or attestation
+other than those of the tested digests of its own target. It then signs those manifest lists (see
+[Verify an image](../README.md#verify-an-image)) and only then moves the tags to them, so no tag points to an unsigned
+list. bats-core is checked out at a pinned commit; the scripts are `.github/scripts/bake-test.sh`,
+`.github/scripts/bake-merge.sh`, `.github/scripts/release-sign.sh` and `.github/scripts/release-tag.sh`.
 
 ### What each test checks
 
@@ -319,6 +322,7 @@ Every test of this file applies to the `fpm` flavor only.
 | fails the healthcheck, and says why, when PHP-FPM does not run                                                      | [PHP-FPM health check][]                                                           |
 | answers the ping page to FastCGI clients, and the status page only when ENABLE_FPM_STATUS is true                   | [PHP-FPM status][]                                                                 |
 | refuses to start when PHP_FPM_PING_PATH is empty or not an absolute URL path, and names the remedy                  | [PHP-FPM health check][]                                                           |
+| accepts a PHP_FPM_PING_PATH of up to 1024 characters for the health check, and refuses a longer one                 | [PHP-FPM health check][]                                                           |
 | runs PHP-FPM as www-data by default, and as any --user UID:GID, which needs no account in the image                 | [Users and privileges][]                                                           |
 | starts as root with --user root and runs the PHP-FPM workers as www-data                                            | [Users and privileges][]                                                           |
 | creates runtime/, public/assets/, public/uploads/ and vendor/ owned by the --user in a project bind-mounted at /app | [PHP-FPM behind nginx][], [Startup sequence][], [Composer][]                       |
@@ -400,6 +404,43 @@ shaped like a Yii one, without dependencies, so Composer runs offline:
   the pages it does not route.
 - `yii`: a stand-in for the Yii console script that prints the command it received and the user that ran it, and fails
   when `FIXTURE_MIGRATION_FAILS=1`.
+
+## Registry cleanup
+
+Every weekly rebuild leaves the previous digests of the rolling tags behind in each package. The `cleanup.yml` workflow
+runs on Tuesdays, a day after the rebuild, and by hand, and handles every image repository of `docker-bake.hcl`, one
+package per flavor (`.github/scripts/registry-cleanup.sh`).
+
+- **Kept, whatever their age:** every tagged version (rolling tags, frozen `-vX.Y.Z` tags, `latest`, and the registry
+  build cache tags `buildcache-<php>-<arch>` of the `apache` package) and everything it reaches by digest: the platform
+  image and attestation manifests of a manifest list, the entries of a nested index, and its signatures, both cosign
+  bundles that name it as their `subject` and the index under its referrers fallback tag `sha256-<hex>`, which GHCR uses
+  as it has no referrers API. Frozen tags are never removed, so every release stays pullable.
+- **Kept while young:** every version last updated within 14 days, with everything it reaches the same way. This
+  protects a release in progress or being re-run (its lists are pushed by digest and tagged only after signing) and a
+  recent digest someone pinned.
+- **Removed:** every other version: the earlier digests of the rolling tags with their platform manifests, attestations
+  and signatures, the per-platform indexes that CI pushes by digest before the merge (the published list copies their
+  entries, not the indexes) and superseded build cache manifests. A digest that a rolling tag left can go at the first
+  run after the tag moved when it was pushed more than 14 days before; pin the digest of a frozen tag for a fixed image.
+- **Fails closed:** a package whose versions or manifests cannot all be read, or without any live tag, is left untouched
+  and the run fails. A package the API does not find is reported with a warning: it is not published yet, or this
+  repository's token cannot see it (GitHub answers 404 to both).
+
+The workflow is a dry run: its `Plan` job lists, per package, the versions it would delete in the job summary (at most
+500 rows per package; the job log lists all), with `packages: read`. Deletion is the `Delete` job, which does not run
+while the `if:` line of that job in `.github/workflows/cleanup.yml` starts with `false &&`; remove `false &&` to switch
+it on. It then runs from `main` only, on schedule and on manual runs started with dry-run unchecked, after a `Plan` job
+that succeeded, with `packages: write`, and computes the list again before deleting. Every package needs this repository
+in its "Manage Actions access" with the Admin role, which GitHub gives by default to the repository whose workflow
+published the package. GitHub describes deletion through the REST API from a workflow as a public preview, and refuses
+to delete a version of a public package downloaded more than 5,000 times; the run then stops with the API's error.
+
+Before switching it on, read the summaries of a few weekly runs: no package may be left untouched or not found, the
+count of versions reached by a live tag must grow with the tags (never zero), no listed version may carry a tag other
+than `sha256-<hex>`, the build cache tags must not be listed, and a listed list digest, checked with
+`docker buildx imagetools inspect`, must be one that no tag points to any more. Note how long the `Plan` job took: the
+first run reads every manifest of every package.
 
 ## Run an isolated image check
 

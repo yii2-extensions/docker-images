@@ -66,8 +66,11 @@ The `fpm` and `cli` packages start with the first release after v2.5.0; their fr
 - Variants: `prod`, `dev`, `full`.
 
 Rolling tags move when the release workflow rebuilds them; an existing container does not update itself. Pull the
-selected tag and recreate your container to use a newer image. Use a frozen release tag, or pin the registry digest,
-when you need a fixed image. Verify availability before changing versions:
+selected tag and recreate your container to use a newer image. Use a frozen release tag, or pin the registry digest of a
+frozen tag, when you need a fixed image: once the
+[registry cleanup](https://github.com/yii2-extensions/docker-images/blob/main/docs/testing.md#registry-cleanup) is
+switched on, a digest that no tag points to any more is removed when it is more than 14 days old. Verify availability
+before changing versions:
 
 ```bash
 docker buildx imagetools inspect ghcr.io/yii2-extensions/apache:8.5-debian-dev-v2.0.0
@@ -251,10 +254,12 @@ APP_UID="$(id -u)" APP_GID="$(id -g)" docker compose up -d --wait
 curl --fail http://127.0.0.1:8080/
 ```
 
-nginx and PHP-FPM must see the application at the same path, `/app`, because nginx names the script file to run. Keep
-port 9000 on the Compose network and never publish it: FastCGI runs any PHP file its client names. Composer installs the
-dependencies at startup in `dev` and `full` as in the `apache` flavor, and `/app/runtime`, `/app/public/assets` and
-`/app/public/uploads` belong to the `user:` you set.
+nginx and PHP-FPM must see the application at the same path, here the default `APP_BASE_DIR`, `/app`, because nginx
+names the script file to run: when you move it with `APP_BASE_DIR` or `APP_PUBLIC_DIR`, change the mounts and `root`
+with it. Keep port 9000 on the Compose network and never publish it: FastCGI runs any PHP file its client names. The
+server block passes the entry script only, so PHP-FPM's ping and status pages stay out of reach over HTTP. Composer
+installs the dependencies at startup in `dev` and `full` as in the `apache` flavor, and `/app/runtime`,
+`/app/public/assets` and `/app/public/uploads` belong to the `user:` you set.
 
 ### Console commands and queue workers
 
@@ -313,34 +318,40 @@ Compressed size of the PHP 8.5 images:
 ## Configuration
 
 The most common settings are listed below. See the [configuration reference](docs/configuration.md) for every variable,
-its default, the flavors it applies to and the startup sequence. The `APACHE_*`, `SSL_*`, health endpoint and
-`ENABLE_FPM_STATUS` rows configure Apache, in the `apache` flavor only; the `fpm` flavor reads `ENABLE_FPM_STATUS` and
-the `PHP_*` variables too, the `cli` flavor neither (the command line reads the variant's `php.ini` settings).
+its default, the flavors it applies to and the startup sequence. The `APACHE_*`, `SSL_*` and health endpoint rows
+configure Apache, in the `apache` flavor only. The `fpm` flavor reads the `PHP_*` variables too, and `ENABLE_FPM_STATUS`
+with another meaning (below); the `cli` flavor reads neither (the command line reads the variant's `php.ini` settings).
 
-| Variable                 | Default                                        | Description                                                    |
-| ------------------------ | ---------------------------------------------- | -------------------------------------------------------------- |
-| `APP_BASE_DIR`           | `/var/www/app`, `/app` (`fpm`, `cli`)          | Application directory: startup steps, Composer, migrations.    |
-| `APP_PUBLIC_DIR`         | `web`, `public` (`fpm`, `cli`)                 | Public directory, relative to `APP_BASE_DIR`.                  |
-| `APACHE_DOCUMENT_ROOT`   | `/var/www/app/web`                             | Document root; any other value wins over `APP_PUBLIC_DIR`.     |
-| `APACHE_HTTP_PORT`       | `80`                                           | HTTP port inside the container.                                |
-| `APACHE_HTTPS_PORT`      | `443`                                          | HTTPS port inside the container.                               |
-| `APACHE_SSL_ENABLED`     | `true`                                         | HTTPS with HTTP/2 on `APACHE_HTTPS_PORT`.                      |
-| `APACHE_SSL_REDIRECT`    | `false`                                        | Redirect HTTP to HTTPS.                                        |
-| `SSL_AUTO_GENERATE`      | `true`                                         | Generate a self-signed certificate when none is mounted.       |
-| `SSL_CERT_FILE`          | `/etc/apache2/ssl/cert.pem`                    | Mounted certificate, readable by the container user.           |
-| `SSL_KEY_FILE`           | `/etc/apache2/ssl/key.pem`                     | Mounted private key, readable by the container user.           |
-| `SKIP_COMPOSER_INSTALL`  | `true` for `prod` and `cli`, `false` otherwise | Skip `composer install` at startup.                            |
-| `YII_RUN_MIGRATIONS`     | `false`                                        | Run `yii migrate` at startup.                                  |
-| `WAIT_FOR_SERVICES`      | `false`                                        | Wait for the `DB_*_HOST` services before starting.             |
-| `ENABLE_HEALTH_ENDPOINT` | `true`                                         | Serve the public health endpoint at `HEALTHCHECK_PATH`.        |
-| `ENABLE_FPM_STATUS`      | `false`                                        | Serve the PHP-FPM status and ping pages to loopback only.      |
-| `PHP_MEMORY_LIMIT`       | `256M`                                         | PHP memory limit; every `PHP_*` setting is listed in the docs. |
+| Variable                 | Default                                        | Description                                                                                        |
+| ------------------------ | ---------------------------------------------- | -------------------------------------------------------------------------------------------------- |
+| `APP_BASE_DIR`           | `/var/www/app`, `/app` (`fpm`, `cli`)          | Application directory: startup steps, Composer, migrations.                                        |
+| `APP_PUBLIC_DIR`         | `web`, `public` (`fpm`, `cli`)                 | Public directory, relative to `APP_BASE_DIR`.                                                      |
+| `APACHE_DOCUMENT_ROOT`   | `/var/www/app/web`                             | Document root; any other value wins over `APP_PUBLIC_DIR`.                                         |
+| `APACHE_HTTP_PORT`       | `80`                                           | HTTP port inside the container.                                                                    |
+| `APACHE_HTTPS_PORT`      | `443`                                          | HTTPS port inside the container.                                                                   |
+| `APACHE_SSL_ENABLED`     | `true`                                         | HTTPS with HTTP/2 on `APACHE_HTTPS_PORT`.                                                          |
+| `APACHE_SSL_REDIRECT`    | `false`                                        | Redirect HTTP to HTTPS.                                                                            |
+| `SSL_AUTO_GENERATE`      | `true`                                         | Generate a self-signed certificate when none is mounted.                                           |
+| `SSL_CERT_FILE`          | `/etc/apache2/ssl/cert.pem`                    | Mounted certificate, readable by the container user.                                               |
+| `SSL_KEY_FILE`           | `/etc/apache2/ssl/key.pem`                     | Mounted private key, readable by the container user.                                               |
+| `SKIP_COMPOSER_INSTALL`  | `true` for `prod` and `cli`, `false` otherwise | Skip `composer install` at startup.                                                                |
+| `YII_RUN_MIGRATIONS`     | `false`                                        | Run `yii migrate` at startup.                                                                      |
+| `WAIT_FOR_SERVICES`      | `false`                                        | Wait for the `DB_*_HOST` services before starting.                                                 |
+| `ENABLE_HEALTH_ENDPOINT` | `true`                                         | Serve the public health endpoint at `HEALTHCHECK_PATH`.                                            |
+| `ENABLE_FPM_STATUS`      | `false`                                        | `apache`: serve the PHP-FPM status and ping pages to loopback only. `fpm`: enable the status page. |
+| `PHP_MEMORY_LIMIT`       | `256M`                                         | PHP memory limit; every `PHP_*` setting is listed in the docs.                                     |
 
 In the `apache` flavor, `APP_BASE_DIR` and `APP_PUBLIC_DIR` default to the paths of earlier releases, so a container
 that sets neither behaves as before. To mount the application at `/app` with its `public/` directory, the defaults of
 the `fpm` and `cli` flavors, set both and the working directory:
 `-e APP_BASE_DIR=/app -e APP_PUBLIC_DIR=public -w /app -v "$PWD":/app` (see the
 [application directory](docs/configuration.md#application-directory) for how they relate to `APACHE_DOCUMENT_ROOT`).
+
+The loopback-only guarantee belongs to Apache. In the `fpm` flavor, PHP-FPM answers its ping page, always configured for
+the health check, and its status page, configured only with `ENABLE_FPM_STATUS=true`, to every FastCGI client that
+reaches port 9000; the image publishes no port, and the web server in front of it decides whether HTTP clients reach
+them (the [nginx example](#php-fpm-behind-nginx) routes neither). See
+[PHP-FPM status](docs/configuration.md#php-fpm-status).
 
 To use your own certificate, mount it and point the entrypoint at it:
 
@@ -549,12 +560,13 @@ digests that passed them.
 
 Continuous integration:
 
-| Workflow       | Trigger                                    | Purpose                                                                                           |
-| -------------- | ------------------------------------------ | ------------------------------------------------------------------------------------------------- |
-| `build.yml`    | Pull requests, pushes to `main`            | Builds every flavor and PHP version on both architectures and tests every image.                  |
-| `release.yml`  | Tags `vX.Y.Z`, weekly schedule, manual run | Publishes and signs a release; the weekly run rebuilds the latest one and moves the rolling tags. |
-| `quality.yml`  | Pull requests, pushes                      | Organization quality checks, Hadolint and ShellCheck.                                             |
-| `security.yml` | Pull requests, pushes                      | Organization security checks.                                                                     |
+| Workflow       | Trigger                                    | Purpose                                                                                                                                                                                                                                      |
+| -------------- | ------------------------------------------ | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `build.yml`    | Pull requests, pushes to `main`            | Builds every flavor and PHP version on both architectures and tests every image.                                                                                                                                                             |
+| `release.yml`  | Tags `vX.Y.Z`, weekly schedule, manual run | Publishes and signs a release; the weekly run rebuilds the latest one and moves the rolling tags.                                                                                                                                            |
+| `cleanup.yml`  | Weekly schedule (Tuesdays), manual run     | Lists the image versions no tag reaches, older than 14 days; deletes them once switched on ([registry cleanup](https://github.com/yii2-extensions/docker-images/blob/main/docs/testing.md#registry-cleanup)). Frozen tags are never removed. |
+| `quality.yml`  | Pull requests, pushes                      | Organization quality checks, Hadolint and ShellCheck.                                                                                                                                                                                        |
+| `security.yml` | Pull requests, pushes                      | Organization security checks.                                                                                                                                                                                                                |
 
 ## Documentation
 

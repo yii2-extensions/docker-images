@@ -334,13 +334,14 @@ talks to it, and fails unless a worker answers `pong` within three seconds: PHP-
 free to serve a request. It is a small PHP script run without `php.ini`, so it needs no extra package and neither the
 variant's settings nor the application affect it.
 
-| Variable            | Default     | Description                                                                                         |
-| ------------------- | ----------- | --------------------------------------------------------------------------------------------------- |
-| `PHP_FPM_PING_PATH` | `/fpm-ping` | Ping page the health check asks for; it must be an absolute path of the characters PHP-FPM accepts. |
+| Variable            | Default     | Description                                                                                                            |
+| ------------------- | ----------- | ---------------------------------------------------------------------------------------------------------------------- |
+| `PHP_FPM_PING_PATH` | `/fpm-ping` | Ping page the health check asks for: an absolute path of the characters PHP-FPM accepts, at most 1024 characters long. |
 
 The entrypoint stops with a remedy when `PHP_FPM_PING_PATH` is empty or not such a path, because the health check
-depends on it, and restores the default when the variable is removed from the container environment. The `cli` flavor
-has no `HEALTHCHECK`: a command has nothing to probe.
+depends on it (the length bound keeps the health check's FastCGI request, which names the path three times, well within
+one record), and restores the default when the variable is removed from the container environment. The `cli` flavor has
+no `HEALTHCHECK`: a command has nothing to probe.
 
 ## Stopping
 
@@ -408,11 +409,11 @@ last longer than the grace period a longer one (`docker stop --time`, Compose `s
 
 ## PHP-FPM status
 
-| Variable              | Default       | Description                                                       |
-| --------------------- | ------------- | ----------------------------------------------------------------- |
-| `ENABLE_FPM_STATUS`   | `false`       | `true` serves the PHP-FPM status and ping pages to loopback only. |
-| `PHP_FPM_STATUS_PATH` | `/fpm-status` | Status page path. Append `?full` for the per-process status.      |
-| `PHP_FPM_PING_PATH`   | `/fpm-ping`   | Ping path; answers `pong`.                                        |
+| Variable              | Default       | Description                                                                                                                                                          |
+| --------------------- | ------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `ENABLE_FPM_STATUS`   | `false`       | `apache`: `true` serves the PHP-FPM status and ping pages to loopback only. `fpm`: `true` configures the status page, which PHP-FPM answers to every FastCGI client. |
+| `PHP_FPM_STATUS_PATH` | `/fpm-status` | Status page path. Append `?full` for the per-process status.                                                                                                         |
+| `PHP_FPM_PING_PATH`   | `/fpm-ping`   | Ping path; answers `pong`.                                                                                                                                           |
 
 In the `apache` flavor, explicitly empty FPM values are passed through unchanged; they do not select the defaults. An
 empty status path disables FPM's status page. Keep the ping path non-empty because an empty value can prevent FPM
@@ -424,10 +425,12 @@ Query them from inside the container:
 docker exec app curl -s 'http://127.0.0.1/fpm-status?full'
 ```
 
-In the `fpm` flavor, PHP-FPM answers both pages to every FastCGI client, so the web server in front of it decides who
-reaches them; the [nginx configuration](../README.md#php-fpm-behind-nginx) of the README passes the entry script only
-and routes neither. The status page exists only with `ENABLE_FPM_STATUS=true` (otherwise the entrypoint empties
-`PHP_FPM_STATUS_PATH`); the ping page always exists, because the [health check](#php-fpm-health-check) asks for it.
+In the `fpm` flavor there is no loopback restriction: PHP-FPM answers both pages to every FastCGI client that reaches
+port 9000, the web server in front of it and any other container on its network. The image publishes no port, and the
+web server decides whether HTTP clients reach the pages; the [nginx configuration](../README.md#php-fpm-behind-nginx) of
+the README passes the entry script only and routes neither. The status page exists only with `ENABLE_FPM_STATUS=true`
+(otherwise the entrypoint empties `PHP_FPM_STATUS_PATH`); the ping page always exists, whatever `ENABLE_FPM_STATUS`
+says, because the [health check](#php-fpm-health-check) asks for it.
 
 ## PHP
 

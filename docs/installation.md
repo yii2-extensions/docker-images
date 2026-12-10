@@ -44,6 +44,11 @@ To confirm that a digest was published by this repository's release workflow, ve
 SBOM and provenance as shown in [Verify an image](../README.md#verify-an-image). Frozen tags of v2.5.0 and earlier
 releases are not signed.
 
+Frozen tags are kept for ever, with everything they reference and their signatures. A weekly
+[registry cleanup](testing.md#registry-cleanup) lists, and once the maintainers switch deletion on removes, every image
+version that no tag reaches and that is more than 14 days old, such as the digests a rolling tag left behind. To pin a
+digest for longer, pin the digest of a frozen tag.
+
 ## Match the document root
 
 The `fpm` and `cli` flavors default to `/app` with its `public/` directory, which the Yii 22.0 basic template uses; this

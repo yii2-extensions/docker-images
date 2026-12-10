@@ -16,7 +16,8 @@
 # Environment (all optional):
 #   BATS                     bats executable (default: bats on PATH)
 #   IMAGE_FLAVOR             apache, fpm or cli (default: its io.github.yii2-extensions.flavor label, or apache for
-#                            images built before that label, which are all apache images)
+#                            images built before that label, which are all apache images); when set, labels.bats checks
+#                            the label against it, as CI does with the flavor of each bake target
 #   IMAGE_PHP_VERSION        PHP version the image must run (default: its io.github.yii2-extensions.php.version label,
 #                            or php.version for images built before that label)
 #   IMAGE_VARIANT            prod, dev or full (default: its io.github.yii2-extensions.build.type label, or build.type)

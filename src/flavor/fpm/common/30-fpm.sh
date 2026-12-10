@@ -12,6 +12,9 @@
 
 # Default of PHP_FPM_PROCESS_CONTROL_TIMEOUT, as in the Dockerfile; restored when the variable is unset or empty
 readonly FPM_DEFAULT_PROCESS_CONTROL_TIMEOUT=5
+# Longest PHP_FPM_PING_PATH: the health check sends it three times in its request, which stays far below what one
+# FastCGI record holds (65,535 bytes)
+readonly FPM_MAX_PING_PATH_LENGTH=1024
 
 #------------------------------------------------------------------------------
 # Entry points of the flavor, called by the entrypoint in this order
@@ -36,6 +39,11 @@ flavor_configure() {
     if [[ ! "$PHP_FPM_PING_PATH" =~ ^/[a-zA-Z0-9/_.~-]+$ ]]; then
         log ERROR "PHP_FPM_PING_PATH must be an absolute URL path of letters, digits, slash, underscore, hyphen, dot or tilde (got '${PHP_FPM_PING_PATH}')"
         log INFO "Remedy: unset PHP_FPM_PING_PATH or set a path such as /fpm-ping; the health check needs the ping page"
+        exit 1
+    fi
+    if ((${#PHP_FPM_PING_PATH} > FPM_MAX_PING_PATH_LENGTH)); then
+        log ERROR "PHP_FPM_PING_PATH must be at most ${FPM_MAX_PING_PATH_LENGTH} characters long (got ${#PHP_FPM_PING_PATH})"
+        log INFO "Remedy: unset PHP_FPM_PING_PATH or set a short path such as /fpm-ping; the health check needs the ping page"
         exit 1
     fi
 

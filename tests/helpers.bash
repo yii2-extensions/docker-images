@@ -103,7 +103,8 @@ start_app() {
 # Starts the image as it is, with its own user and nothing mounted, and HTTP and HTTPS published on loopback. Waits
 # until the container is ready and sets APP (its name), HTTP_URL and HTTPS_URL. The published container ports follow
 # APACHE_HTTP_PORT and APACHE_HTTPS_PORT when they are among the arguments. An fpm image gets its web tier
-# (start_web_tier); WEB_APP_MOUNT, set by start_app as host directory:container directory, is the application it serves.
+# (start_web_tier) unless START_WEB_TIER=false; WEB_APP_MOUNT, set by start_app as host directory:container directory, is
+# the application it serves.
 start_container() {
     docker_options "$@"
     new_container
@@ -113,7 +114,9 @@ start_container() {
         docker run --detach --pull never --name "$APP" --label "image-contract.run=${CONTRACT_RUN_ID}" \
             --env COMPOSER_DISABLE_NETWORK=1 --network "$NETWORK" "${DOCKER_OPTIONS[@]}" "$IMAGE" >/dev/null
         wait_until_ready
-        start_web_tier
+        if [[ "${START_WEB_TIER:-true}" != false ]]; then
+            start_web_tier
+        fi
         return
     fi
     docker run --detach --pull never --name "$APP" --label "image-contract.run=${CONTRACT_RUN_ID}" \

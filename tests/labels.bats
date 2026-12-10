@@ -36,7 +36,12 @@ load helpers
 }
 
 @test "names its flavor, PHP version, variant and Debian version under the io.github.yii2-extensions namespace" {
-    assert_equal "$IMAGE_FLAVOR" "$(image_label io.github.yii2-extensions.flavor)"
+    # Images built before the flavors carry no flavor label and are all apache images; any other image names its flavor
+    local flavor
+    flavor="$(image_label io.github.yii2-extensions.flavor)"
+    if [[ -n "$flavor" || "$IMAGE_FLAVOR" != apache ]]; then
+        assert_equal "$IMAGE_FLAVOR" "$flavor" "io.github.yii2-extensions.flavor"
+    fi
     assert_equal "$IMAGE_PHP_VERSION" "$(image_label io.github.yii2-extensions.php.version)"
     assert_equal "$IMAGE_VARIANT" "$(image_label io.github.yii2-extensions.build.type)"
     assert_equal trixie "$(image_label io.github.yii2-extensions.debian.version)"

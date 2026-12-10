@@ -47,7 +47,8 @@ fastcgi_get() {
 }
 
 @test "reports healthy to Docker within three seconds of answering, because it probes every second while starting" {
-    start_app
+    # Measured from PHP-FPM's first answer, before a web tier could take time to start
+    START_WEB_TIER=false start_app
 
     assert_less_than "$(milliseconds_until_docker_healthy)" 3000 "Milliseconds from answering to healthy"
 }
@@ -81,6 +82,18 @@ fastcgi_get() {
         assert_contains "$output" "PHP_FPM_PING_PATH must be an absolute URL path"
         assert_contains "$output" "Remedy:"
     done
+}
+
+@test "accepts a PHP_FPM_PING_PATH of up to 1024 characters for the health check, and refuses a longer one" {
+    local longest
+    longest="/$(printf 'a%.0s' {1..1023})"
+
+    START_WEB_TIER=false start_container PHP_FPM_PING_PATH="$longest"
+    run -0 docker exec "$APP" healthcheck
+
+    run -1 run_app PHP_FPM_PING_PATH="${longest}a"
+    assert_contains "$output" "PHP_FPM_PING_PATH must be at most 1024 characters long (got 1025)"
+    assert_contains "$output" "Remedy:"
 }
 
 @test "runs PHP-FPM as www-data by default, and as any --user UID:GID, which needs no account in the image" {
