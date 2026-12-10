@@ -3,7 +3,11 @@
 #
 # Usage: .github/scripts/release-resolve.sh
 #
+# Refuses to run from a ref other than `main` or a `vX.Y.Z` tag (release-policy.sh) before anything is built, because the
+# signing certificate names the ref and README.md documents only those.
+#
 # Environment (GitHub context):
+#   GITHUB_REF     Ref the workflow runs from (`refs/heads/main`, `refs/tags/v2.0.0`, the branch of a manual run).
 #   EVENT_NAME     `push`, `schedule` or `workflow_dispatch`.
 #   REF_TYPE       `tag` for tag pushes.
 #   REF_NAME       Tag name for tag pushes (for example `v2.0.0`).
@@ -32,6 +36,13 @@ skip() {
     output build false
     exit 0
 }
+
+# shellcheck source=.github/scripts/release-policy.sh
+source "$(dirname "${BASH_SOURCE[0]}")/release-policy.sh"
+
+: "${GITHUB_REF:?GITHUB_REF is required}"
+release_ref_allowed "$GITHUB_REF" ||
+    die "The release workflow runs from ${GITHUB_REF}; run it from main (or push a vX.Y.Z tag). Signatures name the workflow ref, and only refs/heads/main and refs/tags/vX.Y.Z verify."
 
 latest_tag="$(git tag --list 'v*' | grep -E '^v[0-9]+\.[0-9]+\.[0-9]+$' | sort -V | tail -n 1 || true)"
 

@@ -108,9 +108,12 @@ the build cache that the derived build leaves, as any build does.
 
 In CI, the build workflow builds every PHP version on `linux/amd64` and `linux/arm64`, loads the images on the runner
 and runs the suite against each variant; a failing test fails the build. The release workflow pushes each image by
-digest, pulls that digest and runs the suite against it, and publishes manifest lists only from the digests that passed;
-it fails when a planned or published manifest list references any other digest. bats-core is checked out at a pinned
-commit; the scripts are `.github/scripts/bake-test.sh` and `.github/scripts/bake-merge.sh`.
+digest with its SBOM and provenance attestations, pulls that digest and runs the suite against it, and pushes manifest
+lists by digest only from the digests that passed; it fails when a planned or pushed manifest list holds any image or
+attestation other than those of the tested digests. It then signs those manifest lists (see
+[Verify an image](../README.md#verify-an-image)) and only then moves the tags to them, so no tag points to an unsigned
+list. bats-core is checked out at a pinned commit; the scripts are `.github/scripts/bake-test.sh`,
+`.github/scripts/bake-merge.sh`, `.github/scripts/release-sign.sh` and `.github/scripts/release-tag.sh`.
 
 ### What each test checks
 
