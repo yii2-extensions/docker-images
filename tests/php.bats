@@ -1,0 +1,172 @@
+#!/usr/bin/env bats
+# PHP and the tools of each variant.
+# README.md "Variants" and "Extending the image"; docs/configuration.md "PHP".
+
+load helpers
+
+# The extensions of each variant, as the README "Variants" table lists them: dev adds to prod, full adds to dev. A
+# build with other lists (per-version `args` in docker-bake.hcl) passes them in the same variables; installer-only
+# entries such as @composer and version suffixes such as -3.4.5 are not extension names and are ignored.
+variant_extensions() {
+    local -a prod dev full extensions
+    local extension
+    read -r -a prod <<<"${PHP_EXTENSIONS_PROD-apcu bcmath gd imagick intl opcache pcntl pdo_mysql pdo_pgsql redis zip}"
+    read -r -a dev <<<"${PHP_EXTENSIONS_DEV-memcached mongodb soap xdebug yaml}"
+    read -r -a full <<<"${PHP_EXTENSIONS_FULL-oci8 pdo_oci pdo_sqlsrv sqlsrv tidy}"
+    case "$IMAGE_VARIANT" in
+        prod) extensions=("${prod[@]}") ;;
+        dev) extensions=("${prod[@]}" "${dev[@]}") ;;
+        full) extensions=("${prod[@]}" "${dev[@]}" "${full[@]}") ;;
+    esac
+    for extension in "${extensions[@]}"; do
+        if [[ "$extension" != @* ]]; then
+            printf '%s\n' "${extension%%-*}"
+        fi
+    done
+}
+
+@test "runs the PHP version the image is built for" {
+    run -0 run_in_image php -r 'echo PHP_MAJOR_VERSION, ".", PHP_MINOR_VERSION;'
+
+    assert_equal "$IMAGE_PHP_VERSION" "$output"
+}
+
+@test "loads every PHP extension of its variant" {
+    local -a extensions
+    mapfile -t extensions < <(variant_extensions)
+
+    # Zend extensions such as OPcache register as "Zend <name>"
+    # shellcheck disable=SC2016 # PHP code, its variables are not shell variables
+    run -0 run_in_image php -r '
+        foreach (array_slice($argv, 1) as $extension) {
+            if (!extension_loaded($extension) && !extension_loaded("zend {$extension}")) {
+                echo "missing: {$extension}\n";
+            }
+        }' "${extensions[@]}"
+
+    assert_equal "" "$output" "Extensions missing from the ${IMAGE_VARIANT} image"
+}
+
+@test "prod: does not load Xdebug" {
+    only_for_variants prod
+
+    run -0 run_in_image php -r 'echo extension_loaded("xdebug") ? "loaded" : "not loaded";'
+
+    assert_equal "not loaded" "$output"
+}
+
+@test "prod: compiles assert() calls out, so they cost nothing and never fail a request" {
+    only_for_variants prod
+
+    run -0 run_in_image php -r 'assert(false); echo ini_get("zend.assertions");'
+
+    assert_equal -1 "$output" "zend.assertions"
+}
+
+@test "dev and full: execute assert() calls and throw AssertionError when one fails" {
+    only_for_variants dev full
+
+    run -0 run_in_image php -r 'try { assert(false); echo "not executed"; } catch (AssertionError) { echo "thrown"; }'
+
+    assert_equal thrown "$output"
+}
+
+@test "prod: serves requests without OPcache timestamp checks, with the tracing JIT and HTTPS-only session cookies" {
+    only_for_variants prod
+    start_app
+
+    assert_json "$(http_get /site/index)" '.ini["opcache.validate_timestamps"] == "0" and .ini["opcache.jit"] == "tracing"
+        and .ini["session.cookie_secure"] == "1" and .ini["session.cookie_samesite"] == "Strict"'
+}
+
+@test "dev and full: serve requests with OPcache revalidating every file and the JIT disabled" {
+    only_for_variants dev full
+    start_app
+
+    assert_json "$(http_get /site/index)" '.ini["opcache.validate_timestamps"] == "1"
+        and .ini["opcache.revalidate_freq"] == "0" and .ini["opcache.jit"] == "0"'
+}
+
+@test "reads and writes PNG, JPEG, WebP and GIF with Imagick, and ships without Ghostscript" {
+    if ! variant_extensions | grep -qx imagick; then
+        skip "imagick is not part of this build"
+    fi
+
+    # shellcheck disable=SC2016 # PHP code, its variables are not shell variables
+    run -0 run_in_image php -r '
+        foreach (["png", "jpeg", "webp", "gif"] as $format) {
+            $image = new Imagick();
+            $image->newImage(4, 3, new ImagickPixel("red"));
+            $image->setImageFormat($format);
+            $copy = new Imagick();
+            $copy->readImageBlob($image->getImageBlob());
+            echo $format, " ", $copy->getImageWidth(), "x", $copy->getImageHeight(), "\n";
+        }'
+    assert_equal "$(lines 'png 4x3' 'jpeg 4x3' 'webp 4x3' 'gif 4x3')" "$output"
+
+    run -127 run_in_image gs --version
+}
+
+@test "applies PHP_MEMORY_LIMIT to web requests" {
+    start_app PHP_MEMORY_LIMIT=192M
+
+    assert_json "$(http_get /site/index)" '.ini.memory_limit == "192M"'
+}
+
+@test "blocks the shell functions of PHP_DISABLE_FUNCTIONS in web requests, not in the CLI" {
+    start_app
+
+    assert_json "$(http_get /site/index)" '.exec_available == false'
+
+    run -0 run_in_image php -r 'echo function_exists("exec") ? "available" : "disabled";'
+    assert_equal available "$output"
+}
+
+@test "applies a custom PHP_DISABLE_FUNCTIONS to web requests" {
+    start_app PHP_DISABLE_FUNCTIONS=shell_exec
+
+    assert_json "$(http_get /site/index)" '.exec_available == true'
+}
+
+@test "keeps the default PHP_DISABLE_FUNCTIONS when the variable is removed from the container environment" {
+    # `--env NAME` without a value removes an image variable when NAME is not set where docker runs
+    unset PHP_DISABLE_FUNCTIONS
+    start_app --env PHP_DISABLE_FUNCTIONS
+
+    assert_json "$(http_get /site/index)" '.exec_available == false'
+}
+
+@test "starts PHP and PHP-FPM without startup warnings" {
+    run -0 run_in_image php -r 'echo "ok";'
+    assert_equal ok "$output"
+
+    run -0 run_in_image php-fpm --test
+    assert_equal "" "$output"
+}
+
+@test "includes Composer" {
+    run -0 run_in_image composer --version
+
+    assert_contains "$output" "Composer version 2."
+}
+
+@test "dev and full: include Node.js 24 and npm" {
+    only_for_variants dev full
+
+    run -0 run_in_image node --version
+    assert_contains "$output" "v24."
+    run -0 run_in_image npm --version
+}
+
+@test "prod: ships without Node.js and npm" {
+    only_for_variants prod
+
+    run -127 run_in_image node --version
+    run -127 run_in_image npm --version
+}
+
+@test "ships without a compiler toolchain or the PHP source" {
+    run -127 run_in_image gcc --version
+    run -127 run_in_image make --version
+    run -1 run_in_image test -e /usr/src/php.tar.xz
+}

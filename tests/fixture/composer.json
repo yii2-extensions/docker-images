@@ -1,0 +1,7 @@
+{
+    "name": "yii2-extensions/docker-images-contract-fixture",
+    "description": "Minimal Yii-shaped application for the image contract tests; it has no dependencies, so Composer runs offline.",
+    "type": "project",
+    "license": "BSD-3-Clause",
+    "require": {}
+}

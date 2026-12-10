@@ -3,7 +3,8 @@
 #
 # Usage: .github/scripts/bake-build.sh <build|digest>
 #
-# build   builds the images without running private tests (only build cache is exported).
+# build   builds the images; with BAKE_LOAD=true it loads them into the local Docker image store for bake-test.sh,
+#         otherwise only the build cache is kept.
 # digest  pushes the images by digest and writes the bake metadata file BAKE_METADATA_FILE.
 #
 # Building and pushing are retried, so a transient network failure (PECL, Debian mirrors, registries) does not fail
@@ -13,6 +14,7 @@
 #   BAKE_PHP            PHP version, as in the PHP_VERSION build arg (for example `8.5`).
 #   BAKE_PLATFORM       Target platform (for example `linux/arm64`).
 #   BAKE_CACHE_WRITE    `true` to export the registry build cache of the `full` image (build mode only).
+#   BAKE_LOAD           `true` to load the built images into the local Docker image store (build mode only).
 #   BAKE_METADATA_FILE  Metadata file to write (digest only).
 #   BAKE_ATTEMPTS       Attempts for the build or the push (digest), default 3.
 #   BAKE_RETRY_DELAY    Seconds before the first retry, doubled for each further retry, default 30.
@@ -74,10 +76,14 @@ done
 printf 'bake %s on %s (cache %s): %s\n' "$mode" "$BAKE_PLATFORM" "$cache_ref" "${targets[*]}"
 
 if [[ "$mode" == build ]]; then
-    # Build the public image targets without exporting images or using private tests.
+    # Load the images when bake-test.sh tests them next; otherwise keep only the build cache.
+    output=type=cacheonly
+    if [[ "${BAKE_LOAD:-false}" == true ]]; then
+        output=type=docker
+    fi
     build_args=("${args[@]}")
     for target in "${targets[@]}"; do
-        build_args+=(--set "${target}.output=type=cacheonly")
+        build_args+=(--set "${target}.output=${output}")
     done
     # Cache export is network I/O too, so it belongs to the retried build.
     if [[ "${BAKE_CACHE_WRITE:-false}" == true ]]; then

@@ -117,13 +117,24 @@ jobs:
           persist-credentials: false
           ref: ${{ inputs.ref }}
 
-      - name: Checkout CI scripts.
+      # The contract tests come with the source; a release older than the public suite is tested with this copy.
+      - name: Checkout CI scripts and tests.
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           path: ci
           persist-credentials: false
           ref: ${{ github.sha }}
-          sparse-checkout: .github/scripts
+          sparse-checkout: |
+            .github/scripts
+            tests
+
+      - name: Checkout bats-core.
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          path: bats-core
+          persist-credentials: false
+          repository: bats-core/bats-core
+          ref: eb7f42f8d608ac693d7a4b67474f6714ea68cfc5 # v1.14.0
 
       - name: Set up Docker Buildx.
         uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
@@ -140,7 +151,15 @@ jobs:
         working-directory: source
         env:
           BAKE_CACHE_WRITE: ${{ inputs.cache-write }}
+          BAKE_LOAD: ${{ !inputs.publish }}
         run: bash ../ci/.github/scripts/bake-build.sh build
+
+      - name: Run the contract tests on the built images.
+        if: ${{ !inputs.publish }}
+        working-directory: source
+        env:
+          BATS: ${{ github.workspace }}/bats-core/bin/bats
+        run: bash ../ci/.github/scripts/bake-test.sh build
 
       - name: Push the images by digest.
         if: ${{ inputs.publish && !matrix.php.experimental }}
@@ -149,12 +168,32 @@ jobs:
           BAKE_METADATA_FILE: ${{ runner.temp }}/digests/${{ matrix.php.version }}-${{ matrix.arch }}.json
         run: bash ../ci/.github/scripts/bake-build.sh digest
 
+      # Tests the pushed digests themselves, so the merge job can publish exactly what passed.
+      - name: Run the contract tests on the pushed images.
+        if: ${{ inputs.publish && !matrix.php.experimental }}
+        working-directory: source
+        env:
+          BAKE_FALLBACK_TESTS_DIR: ../ci/tests
+          BAKE_METADATA_FILE: ${{ runner.temp }}/digests/${{ matrix.php.version }}-${{ matrix.arch }}.json
+          BAKE_TESTED_FILE: ${{ runner.temp }}/tested/${{ matrix.php.version }}-${{ matrix.arch }}.json
+          BATS: ${{ github.workspace }}/bats-core/bin/bats
+        run: bash ../ci/.github/scripts/bake-test.sh digest
+
       - name: Upload the digests.
         if: ${{ inputs.publish && !matrix.php.experimental }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: digests-${{ matrix.php.version }}-${{ matrix.arch }}
           path: ${{ runner.temp }}/digests/${{ matrix.php.version }}-${{ matrix.arch }}.json
+          if-no-files-found: error
+          retention-days: 1
+
+      - name: Upload the tested digests.
+        if: ${{ inputs.publish && !matrix.php.experimental }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: tested-${{ matrix.php.version }}-${{ matrix.arch }}
+          path: ${{ runner.temp }}/tested/${{ matrix.php.version }}-${{ matrix.arch }}.json
           if-no-files-found: error
           retention-days: 1
 
@@ -208,8 +247,16 @@ jobs:
           path: ${{ runner.temp }}/digests
           pattern: digests-*
 
+      - name: Download the tested digests.
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          merge-multiple: true
+          path: ${{ runner.temp }}/tested
+          pattern: tested-*
+
       - name: Publish the multi-platform manifest lists.
         working-directory: source
         env:
           BAKE_DIGESTS_DIR: ${{ runner.temp }}/digests
+          BAKE_TESTED_DIR: ${{ runner.temp }}/tested
         run: bash ../ci/.github/scripts/bake-merge.sh

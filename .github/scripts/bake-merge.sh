@@ -2,10 +2,15 @@
 # Publishes multi-platform manifest lists from per-platform digests, tagging them with the tags of the `image-*` bake
 # targets. Experimental PHP versions (PHP_BASE_TAG != PHP_VERSION) are never published.
 #
+# Only tested digests are published: every digest of a target must be among those that passed the contract tests
+# (BAKE_TESTED_DIR, written by `bake-test.sh digest`), and the manifest list must reference exactly those digests,
+# checked on the planned list before it is pushed and on the published list after.
+#
 # Usage: .github/scripts/bake-merge.sh
 #
 # Environment:
 #   BAKE_DIGESTS_DIR  Directory with the bake metadata files written by `bake-build.sh digest`, one per platform.
+#   BAKE_TESTED_DIR   Directory with the tested-digest files written by `bake-test.sh digest`, one per platform.
 #   BAKE_PLATFORMS    Space-separated platforms every stable target must have (for example `linux/amd64 linux/arm64`).
 #   BAKE_ROLLING      `false` publishes only the frozen tags (those that exist only because VERSION is set).
 #   BAKE_DRY_RUN      `true` prints the manifest lists without pushing them.
@@ -20,6 +25,7 @@ die() {
 }
 
 : "${IMAGE:?IMAGE is required}" "${BAKE_DIGESTS_DIR:?BAKE_DIGESTS_DIR is required}"
+: "${BAKE_TESTED_DIR:?BAKE_TESTED_DIR is required}"
 : "${BAKE_PLATFORMS:?BAKE_PLATFORMS is required}"
 read -r -a platforms <<<"$BAKE_PLATFORMS"
 rolling="${BAKE_ROLLING:-true}"
@@ -34,11 +40,32 @@ shopt -s nullglob
 metadata_files=("$BAKE_DIGESTS_DIR"/*.json)
 [[ ${#metadata_files[@]} -gt 0 ]] || die "No metadata file in ${BAKE_DIGESTS_DIR}."
 
-# target name => list of digests, one per platform metadata file.
-digests_json="$(jq -s '
-    [.[] | to_entries[] | {key, digest: .value["containerimage.digest"]}]
-    | group_by(.key) | map({key: .[0].key, value: [.[].digest]}) | from_entries
-' "${metadata_files[@]}")"
+tested_files=("$BAKE_TESTED_DIR"/*.json)
+[[ ${#tested_files[@]} -gt 0 ]] || die "No tested-digest file in ${BAKE_TESTED_DIR}; nothing passed the contract tests."
+
+# Usage: digests_by_target <file>...
+# Prints a JSON object mapping each target name to its digests, one per platform file.
+digests_by_target() {
+    jq -s '
+        [.[] | to_entries[] | {key, digest: .value["containerimage.digest"]}]
+        | group_by(.key) | map({key: .[0].key, value: [.[].digest]}) | from_entries
+    ' "$@"
+}
+
+# Usage: listed_digests <manifest list JSON>
+# Prints the platform manifest digests of a manifest list, sorted and space-separated (attestations excluded).
+listed_digests() {
+    jq -r '[.manifests[]? | select(.platform.os != "unknown") | .digest] | sort | join(" ")' <<<"$1"
+}
+
+# Usage: listed_platforms <manifest list JSON>
+# Prints the platforms of a manifest list, sorted and space-separated (attestations excluded).
+listed_platforms() {
+    jq -r '[.manifests[]?.platform | select(.os != "unknown") | "\(.os)/\(.architecture)"] | sort | join(" ")' <<<"$1"
+}
+
+digests_json="$(digests_by_target "${metadata_files[@]}")"
+tested_json="$(digests_by_target "${tested_files[@]}")"
 
 image_json="$(VERSION="$version" "$docker_bin" buildx bake --print image)" || die "bake --print image failed."
 rolling_json="$(VERSION='' "$docker_bin" buildx bake --print image)" || die "bake --print image failed."
@@ -69,6 +96,10 @@ while IFS=$'\t' read -r target tags; do
     for digest in "${digests[@]}"; do
         [[ "$digest" =~ ^sha256:[0-9a-f]{64}$ ]] || die "${digest_target}: invalid digest '${digest}'."
     done
+    mapfile -t tested < <(jq -r --arg t "$digest_target" '.[$t] // [] | unique | .[]' <<<"$tested_json")
+    if [[ "${tested[*]}" != "${digests[*]}" ]]; then
+        die "${digest_target}: digests to publish (${digests[*]}) differ from the tested digests (${tested[*]:-none})."
+    fi
 
     targets+=("$target")
     tag_lines+=("$tags")
@@ -84,7 +115,6 @@ for i in "${!targets[@]}"; do
     read -r -a digests <<<"${digest_lines[$i]}"
 
     args=(buildx imagetools create)
-    [[ "$dry_run" == true ]] && args+=(--dry-run)
     for tag in "${tag_list[@]}"; do
         args+=(--tag "$tag")
     done
@@ -93,12 +123,23 @@ for i in "${!targets[@]}"; do
     done
 
     printf '%s -> %s\n' "${targets[$i]}" "${tag_list[*]}"
-    "$docker_bin" "${args[@]}"
 
-    if [[ "$dry_run" != true ]]; then
-        published="$("$docker_bin" buildx imagetools inspect --raw "${tag_list[0]}" |
-            jq -r '[.manifests[]?.platform | select(.os != "unknown") | "\(.os)/\(.architecture)"] | sort | join(" ")')"
+    # The manifest list as it would be pushed must reference exactly the tested digests.
+    planned="$("$docker_bin" "${args[@]}" --dry-run)" || die "${targets[$i]}: cannot plan the manifest list."
+    listed="$(listed_digests "$planned")"
+    [[ "$listed" == "${digest_lines[$i]}" ]] ||
+        die "${targets[$i]}: planned manifest list references '${listed}', tested '${digest_lines[$i]}'."
+
+    if [[ "$dry_run" == true ]]; then
+        printf '%s\n' "$planned"
+    else
+        "$docker_bin" "${args[@]}"
+        published_list="$("$docker_bin" buildx imagetools inspect --raw "${tag_list[0]}")"
+        published="$(listed_platforms "$published_list")"
         [[ "$published" == "$expected" ]] || die "${tag_list[0]}: platforms '${published}', expected '${expected}'."
+        listed="$(listed_digests "$published_list")"
+        [[ "$listed" == "${digest_lines[$i]}" ]] ||
+            die "${tag_list[0]}: published manifest list references '${listed}', tested '${digest_lines[$i]}'."
     fi
 
     summary+="| \`${targets[$i]}\` | $(printf "\`%s\` " "${tag_list[@]}")| $(printf "\`%s\` " "${digests[@]}")|"$'\n'

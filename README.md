@@ -126,9 +126,11 @@ run during the build. The image does not configure your database or persist uplo
 | `full`  | `dev` plus oci8, pdo_oci, pdo_sqlsrv, sqlsrv, tidy                                | Composer, Node.js 24, npm, Oracle Instant Client, Microsoft ODBC Driver 18 |
 
 - `prod`: OPcache without timestamp validation and with the tracing JIT, session cookies restricted to HTTPS
-  (`session.cookie_secure`) and `SameSite=Strict`, no Composer install at startup by default.
-- `dev`: OPcache revalidates files on every request, JIT disabled, Xdebug loaded.
-- `full`: `dev` plus the Oracle and SQL Server drivers and assertions enabled, JIT disabled as in `dev` (Xdebug is
+  (`session.cookie_secure`) and `SameSite=Strict`, `assert()` calls compiled out (`zend.assertions=-1`), no Composer
+  install at startup by default.
+- `dev`: OPcache revalidates files on every request, JIT disabled, Xdebug loaded, `assert()` calls executed
+  (`zend.assertions=1`).
+- `full`: `dev` plus the Oracle and SQL Server drivers, JIT disabled and assertions executed as in `dev` (Xdebug is
   loaded); intended for test suites that cover every database driver.
 
 Compressed size of the PHP 8.5 images:
@@ -315,13 +317,20 @@ docker buildx bake image-8-6-prod --load
 
 # Print every image target as JSON
 docker buildx bake --print image
+
+# Run the image contract tests against a local image (requires bats-core)
+bash tests/run.sh ghcr.io/yii2-extensions/apache:8.5-debian-dev
 ```
+
+The [image contract tests](docs/testing.md#run-the-image-contract-tests) state the guarantees of this README and the
+guides, one behavior per test, and run against every image before it is published: a release publishes only image
+digests that passed them.
 
 Continuous integration:
 
 | Workflow       | Trigger                                    | Purpose                                                                                     |
 | -------------- | ------------------------------------------ | ------------------------------------------------------------------------------------------- |
-| `build.yml`    | Pull requests, pushes to `main`            | Builds every PHP version on both architectures.                                             |
+| `build.yml`    | Pull requests, pushes to `main`            | Builds every PHP version on both architectures and runs the contract tests on every image.  |
 | `release.yml`  | Tags `vX.Y.Z`, weekly schedule, manual run | Publishes a release; the weekly run rebuilds the latest release and moves the rolling tags. |
 | `quality.yml`  | Pull requests, pushes                      | Organization quality checks, Hadolint and ShellCheck.                                       |
 | `security.yml` | Pull requests, pushes                      | Organization security checks.                                                               |
@@ -337,8 +346,8 @@ Practical guides for selecting images, running Yii applications, and validating 
 - 💡 [Usage Examples](https://github.com/yii2-extensions/docker-images/blob/main/docs/examples.md): Compose, CLI
   commands, and application images.
 - 🔄 [Upgrading from v1](#upgrading-from-v1)
-- 🧪 [Testing Guide](https://github.com/yii2-extensions/docker-images/blob/main/docs/testing.md): isolated image checks
-  and application validation.
+- 🧪 [Testing Guide](https://github.com/yii2-extensions/docker-images/blob/main/docs/testing.md): image contract tests,
+  isolated image checks and application validation.
 
 The guides are published at <https://yii2-framework.github.io/docs/development-tools/docker/>.
 
