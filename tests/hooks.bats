@@ -66,14 +66,74 @@ DOCKERFILE
     assert_contains "$output" "hook 10-root uid=0"
 }
 
-@test "refuses to run as root a hook that does not belong to root, and names the remedy" {
+@test "follows a symlinked /etc/entrypoint.d and hooks that link to files of root, in each privilege mode" {
+    build_derived_image <<DOCKERFILE
+FROM ${IMAGE}
+
+USER root
+COPY <<'HOOK' /usr/local/share/app-hooks/10-file.sh
+echo "hook 10-file uid=\$(id -u)" >>/tmp/hooks.log
+HOOK
+COPY <<'HOOK' /usr/local/share/app-hook-files/linked.sh
+echo "hook 20-link uid=\$(id -u)" >>/tmp/hooks.log
+HOOK
+RUN ln -s /usr/local/share/app-hook-files/linked.sh /usr/local/share/app-hooks/20-link.sh \\
+    && rmdir /etc/entrypoint.d && ln -s /usr/local/share/app-hooks /etc/entrypoint.d
+USER www-data
+DOCKERFILE
+
+    # The image's own user www-data (no --user), any user id, and root
+    local user uid
+    for user in "" "${OTHER_UID}:${OTHER_UID}" root; do
+        case "$user" in
+            "") uid=33 ;;
+            root) uid=0 ;;
+            *) uid="${user%%:*}" ;;
+        esac
+        IMAGE="$DERIVED_IMAGE" run -0 run_container ${user:+--user "$user"} -- cat /tmp/hooks.log
+
+        assert_equal "$(lines "hook 10-file uid=${uid}" "hook 20-link uid=${uid}")" "$(grep '^hook ' <<<"$output")" \
+            "Hooks that ran as ${user:-www-data}"
+    done
+}
+
+@test "refuses in root mode the hooks of a directory that root does not own, links to files of root included" {
     add_hook 10-host.sh 'echo "hook 10-host uid=$(id -u)" >>/tmp/hooks.log'
+    local links="${BATS_TEST_TMPDIR}/links"
+    mkdir -p "$links"
+    chmod a+rx "$links"
+    ln -s /usr/local/lib/yii2-docker/common/01-globals.sh "${links}/10-link.sh"
 
-    run -1 run_container --user root --volume "${BATS_TEST_TMPDIR}/hooks:/etc/entrypoint.d:ro,Z" -- cat /tmp/hooks.log
+    local hooks
+    for hooks in "${BATS_TEST_TMPDIR}/hooks" "$links"; do
+        run -1 run_container --user root --volume "${hooks}:/etc/entrypoint.d:ro,Z" -- echo command-ran
 
-    assert_contains "$output" "Startup hook /etc/entrypoint.d/10-host.sh is not run as root"
+        assert_contains "$output" "Startup hooks in /etc/entrypoint.d are not run as root"
+        assert_contains "$output" "Remedy:"
+        assert_not_contains "$output" "Running startup hook"
+        assert_not_contains "$output" "command-ran"
+    done
+}
+
+@test "runs a hook that links to a file another user can change, except in root mode" {
+    build_derived_image <<DOCKERFILE
+FROM ${IMAGE}
+
+USER root
+COPY --chown=www-data:www-data <<'HOOK' /var/www/hook-files/linked.sh
+echo "hook 10-link uid=\$(id -u)" >>/tmp/hooks.log
+HOOK
+RUN ln -s /var/www/hook-files/linked.sh /etc/entrypoint.d/10-link.sh
+USER www-data
+DOCKERFILE
+
+    IMAGE="$DERIVED_IMAGE" run -0 run_container -- cat /tmp/hooks.log
+    assert_contains "$output" "hook 10-link uid=33"
+
+    IMAGE="$DERIVED_IMAGE" run -1 run_container --user root -- cat /tmp/hooks.log
+    assert_contains "$output" "Startup hook /etc/entrypoint.d/10-link.sh is not run as root: /var/www/hook-files/linked.sh"
     assert_contains "$output" "Remedy:"
-    assert_not_contains "$output" "hook 10-host"
+    assert_not_contains "$output" "hook 10-link uid=0"
 }
 
 @test "ships /etc/entrypoint.d empty and owned by root" {

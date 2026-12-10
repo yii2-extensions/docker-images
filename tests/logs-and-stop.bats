@@ -57,12 +57,33 @@ load helpers
     for user in "" "${OTHER_UID}:${OTHER_UID}" root; do
         start_container ${user:+--user "$user"} --volume "${APP_DIR}:/var/www/app:ro,Z" SKIP_COMPOSER_INSTALL=true
 
-        stop_during_request '/slow.php?seconds=3'
+        stop_during_slow_request 3
 
         assert_json "$REQUEST_BODY" '.fixture == "ok" and .slept == 3'
         assert_equal 0 "$STOP_EXIT_CODE" "Exit code after docker stop as ${user:-www-data}"
         assert_less_than "$STOP_SECONDS" 10 "Seconds docker stop took as ${user:-www-data}"
     done
+}
+
+@test "stops within the grace period when a request outlasts APACHE_GRACEFUL_SHUTDOWN_TIMEOUT" {
+    prepare_app
+    start_container --volume "${APP_DIR}:/var/www/app:ro,Z" SKIP_COMPOSER_INSTALL=true
+
+    # Ten seconds of computing: longer than the four seconds Apache waits, and not cut short by a signal
+    stop_during_slow_request 10 busy
+
+    assert_equal 0 "$STOP_EXIT_CODE" "Exit code after docker stop"
+    assert_less_than "$STOP_SECONDS" 10 "Seconds docker stop took"
+}
+
+@test "lets a running request finish when PHP-FPM alone is stopped while Apache serves" {
+    start_app
+
+    start_slow_request 3 busy
+    docker exec "$APP" supervisorctl stop php-fpm >/dev/null
+    finish_slow_request
+
+    assert_json "$REQUEST_BODY" '.fixture == "ok" and .slept == 3'
 }
 
 @test "declares SIGTERM, on which supervisord stops Apache and PHP-FPM gracefully, as its stop signal" {

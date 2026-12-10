@@ -211,22 +211,52 @@ milliseconds_until_docker_healthy() {
     done
 }
 
-# Usage: stop_during_request <url path>
-# Sends an HTTP request to APP and stops APP with docker stop one second later, while the request is in flight. Sets
-# STOP_SECONDS (how long docker stop took), STOP_EXIT_CODE (the exit code of the container) and REQUEST_BODY (the whole
-# answer the request received, empty when the connection closed without one).
+# Usage: start_slow_request <seconds> [busy]
+# Sends a request to APP for the fixture's web/slow.php in the background: it takes the given seconds, sleeping, or with
+# `busy` computing, which a signal cannot cut short. Waits until PHP runs it (the marker file the fixture creates, up to
+# 10 seconds) and fails when it does not start in time or has already ended. finish_slow_request collects the answer.
+start_slow_request() {
+    local marker="slow-${CONTRACT_RUN_ID}-${BATS_SUITE_TEST_NUMBER}-${RANDOM}" query="seconds=$1"
+    local deadline=$((SECONDS + 10))
+    if [[ "${2:-}" == busy ]]; then
+        query+="&busy=1"
+    fi
+    http_get "/slow.php?${query}&marker=${marker}" >"${BATS_TEST_TMPDIR}/request-body" 2>/dev/null &
+    SLOW_REQUEST=$!
+    until docker exec "$APP" test -e "/tmp/${marker}.started" 2>/dev/null; do
+        if ((SECONDS >= deadline)); then
+            printf 'The slow request did not start within 10 seconds.\n' >&2
+            return 1
+        fi
+        sleep 0.1
+    done
+    if ! kill -0 "$SLOW_REQUEST" 2>/dev/null; then
+        printf 'The slow request ended before the test could act on it.\n' >&2
+        return 1
+    fi
+}
+
+# Usage: finish_slow_request
+# Waits for the request of start_slow_request and sets REQUEST_BODY to the whole answer it received, empty when the
+# connection closed without one.
 # shellcheck disable=SC2034 # the tests read the variables it sets
-stop_during_request() {
-    local body="${BATS_TEST_TMPDIR}/request-body" request started
-    http_get "$1" >"$body" 2>/dev/null &
-    request=$!
-    sleep 1
+finish_slow_request() {
+    wait "$SLOW_REQUEST" || true
+    REQUEST_BODY="$(<"${BATS_TEST_TMPDIR}/request-body")"
+}
+
+# Usage: stop_during_slow_request <seconds> [busy]
+# Starts a slow request (start_slow_request) and stops APP with docker stop while PHP runs it. Sets STOP_SECONDS (how
+# long docker stop took), STOP_EXIT_CODE (the exit code of the container) and REQUEST_BODY (finish_slow_request).
+# shellcheck disable=SC2034 # the tests read the variables it sets
+stop_during_slow_request() {
+    local started
+    start_slow_request "$@"
     started=$SECONDS
     docker stop "$APP" >/dev/null
     STOP_SECONDS=$((SECONDS - started))
-    wait "$request" || true
+    finish_slow_request
     STOP_EXIT_CODE="$(docker inspect --format '{{.State.ExitCode}}' "$APP")"
-    REQUEST_BODY="$(<"$body")"
 }
 
 # Usage: image_label <key>

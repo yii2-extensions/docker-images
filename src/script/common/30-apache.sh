@@ -196,14 +196,15 @@ apache_env_line() {
 }
 
 # Prints how long supervisord waits for Apache's graceful stop before it kills Apache (stopwaitsecs of the apache2
-# program): one second more than APACHE_GRACEFUL_SHUTDOWN_TIMEOUT, so Apache's own timeout applies first. With 0, or a
-# value that is not a number of seconds, Apache waits indefinitely, and so does supervisord, until the container runtime
-# ends the stop.
+# program): APACHE_GRACEFUL_SHUTDOWN_TIMEOUT itself. Apache's own timeout does not end a request that still waits for
+# PHP-FPM (its children finish their requests), so supervisord's kill is the bound; supervisord acts on its next
+# one-second tick. With 0, or a value that is not a number of seconds, Apache waits indefinitely, and so does
+# supervisord, until the container runtime ends the stop.
 apache_stop_wait_seconds() {
     local timeout="${APACHE_GRACEFUL_SHUTDOWN_TIMEOUT:-0}"
 
     if [[ "$timeout" =~ ^[0-9]{1,5}$ ]] && ((10#$timeout > 0)); then
-        printf '%s' "$((10#$timeout + 1))"
+        printf '%s' "$((10#$timeout))"
     else
         printf '%s' 86400
     fi

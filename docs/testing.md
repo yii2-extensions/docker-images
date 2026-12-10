@@ -191,6 +191,8 @@ list. bats-core is checked out at a pinned commit; the scripts are `.github/scri
 | serves APACHE_DOCUMENT_ROOT instead of APP_PUBLIC_DIR when it is set to another directory                            | [Application directory][] (document root), [Apache and HTTPS][]                   |
 | refuses to start when APP_BASE_DIR is not an absolute path, and names the remedy                                     | [Application directory][] (accepted values)                                       |
 | refuses to start when APP_PUBLIC_DIR leads outside APP_BASE_DIR, and names the remedy                                | [Application directory][] (accepted values)                                       |
+| serves an application whose paths use dots, underscores, hyphens and a nested public directory                       | [Application directory][] (accepted values)                                       |
+| refuses to start when APP_BASE_DIR or APP_PUBLIC_DIR has a character other than letters, digits, . \_ - and /        | [Application directory][] (accepted values)                                       |
 
 #### `php.bats`: PHP and the tools of each variant
 
@@ -234,6 +236,8 @@ list. bats-core is checked out at a pinned commit; the scripts are `.github/scri
 | writes no log files inside the container, even as root                                           | [Upgrading from v1][] ("nothing is logged to files inside the container") |
 | stops cleanly within the 10-second grace period of docker stop                                   | [Stopping][], README [Stopping](../README.md#stopping)                    |
 | lets a request in flight finish before it stops, within the grace period, in each privilege mode | [Stopping][], README [Stopping](../README.md#stopping)                    |
+| stops within the grace period when a request outlasts APACHE_GRACEFUL_SHUTDOWN_TIMEOUT           | [Stopping][]                                                              |
+| lets a running request finish when PHP-FPM alone is stopped while Apache serves                  | [Stopping][] (PHP-FPM alone)                                              |
 | declares SIGTERM, on which supervisord stops Apache and PHP-FPM gracefully, as its stop signal   | [Stopping][]                                                              |
 
 #### `extending.bats`: extending the image
@@ -251,7 +255,9 @@ list. bats-core is checked out at a pinned commit; the scripts are `.github/scri
 | passes the command of docker run to the hooks as arguments                                                   | [Startup hooks][]                          |
 | stops the startup when a hook fails, and names the hook                                                      | [Startup hooks][]                          |
 | runs the hooks of a derived image as root in root mode                                                       | [Startup hooks][] (as which user)          |
-| refuses to run as root a hook that does not belong to root, and names the remedy                             | [Startup hooks][] (as which user)          |
+| follows a symlinked /etc/entrypoint.d and hooks that link to files of root, in each privilege mode           | [Startup hooks][] (which, root mode)       |
+| refuses in root mode the hooks of a directory that root does not own, links to files of root included        | [Startup hooks][] (root mode)              |
+| runs a hook that links to a file another user can change, except in root mode                                | [Startup hooks][] (root mode)              |
 | ships /etc/entrypoint.d empty and owned by root                                                              | [Startup hooks][], [Extending the image][] |
 
 #### `labels.bats`: image labels
@@ -277,6 +283,8 @@ listed here with what was observed, until the image is fixed.
   are container environment variables, anything else goes to `docker run`.
 - The fixture is mounted at `/var/www/app`; `APP_TARGET=/app start_app APP_BASE_DIR=/app` mounts it elsewhere.
   `share_app` makes the copy writable for the image's own `www-data`, and the test cleanup hands what it created back.
+- `start_slow_request` sends a slow request and returns once PHP runs it (the fixture's marker, not a fixed wait);
+  `finish_slow_request` collects its answer, and `stop_during_slow_request` stops the container in between.
 - Use `only_for_variants prod` (or `dev full`) for a behavior of some variants only.
 - When a test shows that the image does not meet a documented behavior, report the defect and mark the test with
   `known_failure "reason"` until the image is fixed; it is then reported as skipped with that reason.
@@ -291,8 +299,9 @@ shaped like a Yii one, without dependencies, so Composer runs offline:
   JSON describing the request, the user that ran it and the effective PHP settings.
 - `web/responses.php`: answers with an application error, cookies or its own Content-Security-Policy on request, for the
   checks that Apache passes them through.
-- `web/slow.php`: answers after sleeping for `?seconds=` (three by default), for the check that a request in flight
-  finishes when the container stops.
+- `web/slow.php`: answers after `?seconds=` (three by default) of sleeping, or of computing with `?busy=1`, which a
+  signal cannot cut short; with `?marker=NAME` it first creates `/tmp/NAME.started`. It serves the checks that a request
+  in flight finishes when the container or PHP-FPM stops.
 - `yii`: a stand-in for the Yii console script that prints the command it received and the user that ran it, and fails
   when `FIXTURE_MIGRATION_FAILS=1`.
 

@@ -85,10 +85,13 @@ These defaults look like faults but are image contracts; report them instead of 
   must already be writable by that user; root initialization is an explicit `--user root` choice.
 - The application lives at `APP_BASE_DIR` (default `/var/www/app`) with its public directory `APP_PUBLIC_DIR` (default
   `web`); a mount elsewhere needs both variables and a matching working directory, and an `APACHE_DOCUMENT_ROOT` other
-  than `/var/www/app/web` overrides `APP_PUBLIC_DIR`. Scripts in `/etc/entrypoint.d` run before every command, one-off
-  commands included, and a failing one stops the container.
-- `docker stop` waits for requests in flight (up to `APACHE_GRACEFUL_SHUTDOWN_TIMEOUT`, default 4 seconds) and can take
-  up to about eight seconds; that is a graceful stop, not a hang.
+  than `/var/www/app/web` overrides `APP_PUBLIC_DIR`. Files named `*.sh` directly in `/etc/entrypoint.d` run before
+  every command, one-off commands included, and a failing one stops the container; other files there, such as an
+  extensionless `10-setup`, are ignored. As root, hooks run only from a directory and files that root owns and only root
+  can write.
+- `docker stop` waits for requests in flight up to `APACHE_GRACEFUL_SHUTDOWN_TIMEOUT` (default 4 seconds); with that
+  default a stop takes up to about six seconds. A larger timeout makes the stop longer by the same amount, and the
+  runtime's grace period must exceed it by at least five seconds. That is a graceful stop, not a hang.
 
 ## Clean up and report
 

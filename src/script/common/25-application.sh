@@ -13,6 +13,7 @@ readonly APP_DEFAULT_BASE_DIR=/var/www/app
 readonly APP_DEFAULT_PUBLIC_DIR=web
 # APACHE_DOCUMENT_ROOT of the image; a container cannot tell an explicit value equal to it from the image default
 readonly APP_DEFAULT_DOCUMENT_ROOT="${APP_DEFAULT_BASE_DIR}/${APP_DEFAULT_PUBLIC_DIR}"
+readonly APP_PATH_CHARACTERS_RULE="must contain only letters, digits, dots, underscores, hyphens and slashes"
 
 # Validates APP_BASE_DIR and APP_PUBLIC_DIR and exports them without trailing slashes. An unset or empty variable takes
 # its default, so a variable removed from the container environment (-e VAR with VAR unset on the host) changes nothing.
@@ -31,9 +32,9 @@ app_resolve_paths() {
         app_path_error APP_BASE_DIR "$base" "must be an absolute path other than /, without '.' or '..' segments" \
             "set APP_BASE_DIR to the absolute directory the application is mounted at, for example APP_BASE_DIR=/app"
     fi
-    if app_path_has_unsafe_characters "$base"; then
-        app_path_error APP_BASE_DIR "$base" "must not contain whitespace, quotes or backslashes" \
-            "mount the application at a path without them, for example /app, and set APP_BASE_DIR to it"
+    if ! app_path_has_safe_characters "$base"; then
+        app_path_error APP_BASE_DIR "$base" "$APP_PATH_CHARACTERS_RULE" \
+            "mount the application at a path made of those characters, for example /app, and set APP_BASE_DIR to it"
     fi
 
     if [[ "$public" == /* ]]; then
@@ -44,9 +45,9 @@ app_resolve_paths() {
         app_path_error APP_PUBLIC_DIR "$public" "must name a directory below APP_BASE_DIR, without '.' or '..' segments" \
             "set APP_PUBLIC_DIR to the public directory inside the application, for example APP_PUBLIC_DIR=public; serve a directory outside the application with APACHE_DOCUMENT_ROOT instead"
     fi
-    if app_path_has_unsafe_characters "$public"; then
-        app_path_error APP_PUBLIC_DIR "$public" "must not contain whitespace, quotes or backslashes" \
-            "rename the public directory and set APP_PUBLIC_DIR to it"
+    if ! app_path_has_safe_characters "$public"; then
+        app_path_error APP_PUBLIC_DIR "$public" "$APP_PATH_CHARACTERS_RULE" \
+            "rename the public directory with those characters and set APP_PUBLIC_DIR to it"
     fi
 
     export APP_BASE_DIR="$base" APP_PUBLIC_DIR="$public"
@@ -74,9 +75,11 @@ app_document_root() {
     fi
 }
 
-# Succeeds when the path contains characters that the Apache configuration cannot hold in a quoted path.
-app_path_has_unsafe_characters() {
-    [[ "$1" =~ [[:space:][:cntrl:]] || "$1" == *\"* || "$1" == *\\* ]]
+# Succeeds when the path uses only letters, digits, dots, underscores, hyphens and slashes. The values reach Apache
+# directives (<Directory> treats * ? [ ] as wildcards, DocumentRoot is not quoted, ${...} is a variable), supervisord
+# commands (split like a shell, % starts an expansion) and shell scripts, so anything else is refused, not escaped.
+app_path_has_safe_characters() {
+    [[ "$1" =~ ^[A-Za-z0-9._/-]+$ ]]
 }
 
 # Usage: app_path_error <variable> <value> <rule> <remedy>

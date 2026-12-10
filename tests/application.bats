@@ -97,3 +97,29 @@ prepare_public_app() {
         assert_contains "$output" "Remedy:"
     done
 }
+
+@test "serves an application whose paths use dots, underscores, hyphens and a nested public directory" {
+    prepare_app
+    mkdir -p "${APP_DIR}/frontend"
+    mv "${APP_DIR}/web" "${APP_DIR}/frontend/web"
+
+    APP_TARGET=/srv/my-app_2.0 start_app APP_BASE_DIR=/srv/my-app_2.0 APP_PUBLIC_DIR=frontend/web
+
+    assert_json "$(http_get /site/index)" '.fixture == "ok"'
+    assert_directory "${APP_DIR}/frontend/web/assets"
+}
+
+@test "refuses to start when APP_BASE_DIR or APP_PUBLIC_DIR has a character other than letters, digits, . _ - and /" {
+    local value
+    # shellcheck disable=SC2016 # a literal $ is one of the refused characters
+    for value in '/srv/app[1]' '/srv/app*' '/srv/app?' "/srv/app'blue" '/srv/my app' '/srv/$app' '/srv/app%x' '/srv/app~'; do
+        run -1 run_app APP_BASE_DIR="$value" -- true
+
+        assert_contains "$output" "APP_BASE_DIR must contain only letters, digits, dots, underscores, hyphens and slashes"
+    done
+    for value in 'public[1]' 'pub*' 'my public'; do
+        run -1 run_app APP_PUBLIC_DIR="$value" -- true
+
+        assert_contains "$output" "APP_PUBLIC_DIR must contain only letters, digits, dots, underscores, hyphens and slashes"
+    done
+}

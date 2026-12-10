@@ -89,7 +89,9 @@ docker run -d --name app --user "$(id -u):$(id -g)" -p 127.0.0.1:8080:8080 \
   environment (`-e APP_BASE_DIR` while it is unset on the host); trailing slashes are ignored. The entrypoint stops with
   an error and a remedy when `APP_BASE_DIR` is not an absolute path, is `/`, or has `.` or `..` segments; when
   `APP_PUBLIC_DIR` is an absolute path or has `.` or `..` segments, which could lead outside the application (serve such
-  a directory with `APACHE_DOCUMENT_ROOT` instead); and when either contains whitespace, quotes or backslashes.
+  a directory with `APACHE_DOCUMENT_ROOT` instead); and when either has a character other than letters, digits, dots,
+  underscores, hyphens and slashes. The values reach Apache directives, where `*`, `?` and `[` are wildcards and spaces
+  split arguments, and supervisord commands, so other characters are refused rather than escaped.
 - **Elsewhere.** The protection of the application's source directories (see [Apache and HTTPS](#apache-and-https))
   follows `APP_BASE_DIR`. The health check does not depend on these paths: its script is part of the image. Programs
   added to `/etc/supervisor/conf.d` can use `%(ENV_APP_BASE_DIR)s`, as the queue worker examples in `queue.conf` do.
@@ -178,7 +180,9 @@ php "${APP_BASE_DIR}/yii" cache/flush-all --interactive=0
 ```
 
 - **Which and in which order.** Every file named `*.sh` directly in `/etc/entrypoint.d`, in version order of the names
-  (`9-a.sh` runs before `10-b.sh`); other files are ignored.
+  (`9-a.sh` runs before `10-b.sh`); other files, an extensionless `10-setup` for example, are ignored. Symbolic links
+  are followed: `/etc/entrypoint.d` may link to another directory and a hook to its file. Each name is resolved once,
+  and the file it resolves to is what is checked and run, so a link changed afterwards cannot redirect it.
 - **When.** After the image's own startup steps (application directories, Apache configuration, service wait, Composer,
   migrations) and before `supervisord` or the command starts. Hooks also run for a one-off command such as
   `docker run IMAGE php -v` or `./yii migrate`, as those steps do; the command is passed to each hook as its arguments
@@ -190,11 +194,15 @@ php "${APP_BASE_DIR}/yii" cache/flush-all --interactive=0
   command stays its own. A hook that exits with a non-zero status stops the container with status 1, and the log names
   the hook.
 - **As which user.** As the container user, like the rest of the stack: `www-data` by default, the UID given with
-  `--user`, or root with `--user root`. In root mode hooks run as root, before Apache and PHP-FPM drop their workers to
-  `www-data`; the entrypoint then runs a hook only when the file and every directory above it belong to root and are not
-  writable by group or others, and stops otherwise. Files copied by a Dockerfile `COPY` belong to root by default, and
-  `--chmod=0755` removes the group write bit a host umask may have left; a hook directory bind-mounted from a host user
-  is refused in root mode. In every mode a hook must be readable by the container user.
+  `--user`, or root with `--user root`. In every mode a hook must be readable by that user.
+- **Root mode.** Hooks run as root, before Apache and PHP-FPM drop their workers to `www-data`, so the entrypoint checks
+  two things and stops with a remedy when either fails. The directory `/etc/entrypoint.d` resolves to, and every
+  directory above it, must belong to root and must not be writable by group or others: nobody else may add, remove or
+  relink a hook. The file each hook resolves to, and every directory above it, must pass the same check. Files and
+  directories created by a Dockerfile `COPY` belong to root, and `--chmod=0755` removes a group write bit that a host
+  umask may have left; a hook directory bind-mounted from a host user is refused, even when its hooks link to files of
+  root, and so is a hook that links to a file another user can change. The non-root modes check nothing: a hook there
+  runs with the rights the container user has anyway.
 
 ## Apache and HTTPS
 
@@ -296,21 +304,25 @@ one by one and keeps the probe when it sets no `test`.
 `supervisord`, the container's main process. `supervisord` stops the programs one after the other:
 
 1. Apache with `SIGWINCH`, a graceful stop: it stops accepting connections and lets the requests in flight finish for up
-   to `APACHE_GRACEFUL_SHUTDOWN_TIMEOUT` seconds (default `4`). `supervisord` kills Apache one second after that if a
-   request is still running.
-2. PHP-FPM with `SIGQUIT`, a graceful stop: it has served those requests until then; a worker still running a request
-   that Apache gave up on gets one more second.
+   to `APACHE_GRACEFUL_SHUTDOWN_TIMEOUT` seconds (default `4`). `supervisord` kills Apache when that time is up, within
+   about a second, if a request is still running.
+2. PHP-FPM with `SIGQUIT`, a graceful stop: it has served those requests until then; with Apache gone, a worker still
+   running a request that Apache gave up on gets one more second.
 
 The container then exits with status 0, in every user mode. Without requests in flight a stop takes one to three
-seconds, as in earlier releases. In the worst case, a request that does not end, it takes about eight seconds, inside
-the 10-second grace period of `docker stop` and Compose. Earlier releases stopped Apache with `SIGTERM`, which ended the
+seconds, as in earlier releases. In the worst case, a request that does not end, it takes about six seconds, inside the
+10-second grace period of `docker stop` and Compose. Earlier releases stopped Apache with `SIGTERM`, which ended the
 requests in flight without an answer.
 
 To give requests more time, raise `APACHE_GRACEFUL_SHUTDOWN_TIMEOUT` together with the grace period of the runtime,
-keeping the grace period at least six seconds longer: for example `APACHE_GRACEFUL_SHUTDOWN_TIMEOUT=24` with
+keeping the grace period at least five seconds longer: for example `APACHE_GRACEFUL_SHUTDOWN_TIMEOUT=25` with
 `docker stop --time 30`, Compose `stop_grace_period: 30s` or Kubernetes `terminationGracePeriodSeconds: 30`. `0` lets
 Apache wait until the runtime kills the container. Programs added to `/etc/supervisor/conf.d` with a higher `priority`
 stop before Apache, one after the other, and each `stopwaitsecs` adds to the time a stop may take.
+
+Stopping PHP-FPM alone while Apache serves, with `supervisorctl stop php-fpm` or `restart php-fpm`, keeps the grace of
+earlier releases: a running request gets up to 10 seconds (`process_control_timeout`) before PHP-FPM terminates it. The
+one-second limit applies only once Apache has exited.
 
 A command given to `docker run` runs as the main process instead of `supervisord` and receives `SIGTERM` itself.
 

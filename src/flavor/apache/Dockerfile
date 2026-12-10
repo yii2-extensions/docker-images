@@ -280,9 +280,10 @@ COPY src/etc/php/${BUILD_TYPE}.ini /usr/local/etc/php/conf.d/99-app.ini
 COPY src/supervisor/supervisord.conf /etc/supervisor/
 COPY src/supervisor/conf.d/ /etc/supervisor/conf.d/
 
-# Layer 03: Entrypoint with its library, health script, healthcheck command and extension installer
+# Layer 03: Entrypoint with its library, health script, PHP-FPM runner, healthcheck command and extension installer
 COPY src/script/common/ /usr/local/lib/yii2-docker/common/
 COPY src/script/health/ /usr/local/lib/yii2-docker/health/
+COPY --chmod=0755 src/script/php-fpm.sh /usr/local/lib/yii2-docker/yii2-php-fpm
 COPY --chmod=0755 src/script/entrypoint.sh /usr/local/bin/entrypoint
 COPY --chmod=0755 src/script/healthcheck.sh /usr/local/bin/healthcheck
 COPY --chmod=0755 src/script/install-extensions.sh /usr/local/bin/install-extensions
