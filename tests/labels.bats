@@ -1,5 +1,5 @@
 #!/usr/bin/env bats
-# Image labels: the OCI annotation keys and the namespaced labels of the image.
+# Image labels: the OCI annotation keys and the namespaced labels of the image, the flavor among them.
 # README.md "Image labels".
 
 load helpers
@@ -18,6 +18,8 @@ load helpers
 }
 
 @test "names its PHP version and variant under the io.github.yii2-extensions namespace and under the earlier keys" {
+    only_for_flavors apache
+
     assert_equal "$IMAGE_PHP_VERSION" "$(image_label io.github.yii2-extensions.php.version)"
     assert_equal "$IMAGE_PHP_VERSION" "$(image_label php.version)"
     assert_equal "$IMAGE_VARIANT" "$(image_label io.github.yii2-extensions.build.type)"
@@ -25,8 +27,17 @@ load helpers
 }
 
 @test "names its Apache and Debian versions under the io.github.yii2-extensions namespace and under the earlier keys" {
+    only_for_flavors apache
+
     assert_equal 2.4 "$(image_label io.github.yii2-extensions.apache.version)"
     assert_equal 2.4 "$(image_label apache.version)"
     assert_equal trixie "$(image_label io.github.yii2-extensions.debian.version)"
     assert_equal trixie "$(image_label debian.version)"
+}
+
+@test "names its flavor, PHP version, variant and Debian version under the io.github.yii2-extensions namespace" {
+    assert_equal "$IMAGE_FLAVOR" "$(image_label io.github.yii2-extensions.flavor)"
+    assert_equal "$IMAGE_PHP_VERSION" "$(image_label io.github.yii2-extensions.php.version)"
+    assert_equal "$IMAGE_VARIANT" "$(image_label io.github.yii2-extensions.build.type)"
+    assert_equal trixie "$(image_label io.github.yii2-extensions.debian.version)"
 }

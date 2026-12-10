@@ -4,6 +4,11 @@
 
 load helpers
 
+# Every test of this file checks Apache, which only the apache flavor has.
+setup() {
+    only_for_flavors apache
+}
+
 @test "reports healthy to Docker once Apache and PHP-FPM answer" {
     start_app
 

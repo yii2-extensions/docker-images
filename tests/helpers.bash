@@ -6,28 +6,41 @@
 # are ready, sends requests and compares results, so that the tests themselves read as statements.
 #
 # Set by tests/run.sh:
-#   IMAGE              image under test: a local tag, or a reference by digest (name@sha256:...)
-#   IMAGE_VARIANT      prod, dev or full
-#   IMAGE_PHP_VERSION  PHP version the image is built for, such as 8.5
-#   CONTRACT_RUN_ID    unique id of the run, part of the name of every container and image the tests create
-#   CONTRACT_BUILDER   Buildx builder with the docker driver, used to build derived images
+#   IMAGE               image under test: a local tag, or a reference by digest (name@sha256:...)
+#   IMAGE_FLAVOR        apache, fpm or cli
+#   IMAGE_VARIANT       prod, dev or full
+#   IMAGE_PHP_VERSION   PHP version the image is built for, such as 8.5
+#   CONTRACT_RUN_ID     unique id of the run, part of the name of every container and image the tests create
+#   CONTRACT_BUILDER    Buildx builder with the docker driver, used to build derived images
+#   CONTRACT_WEB_IMAGE  nginx image put in front of an fpm image, as the web server that talks FastCGI to it
 #
 # Arguments of the start and run helpers: NAME=value with an upper-case NAME is an environment variable of the
 # container; anything else is passed to `docker run` as it is (for example `--user root`). Every container they start
 # also gets COMPOSER_DISABLE_NETWORK=1: the fixture has no dependencies, so Composer never needs the network.
 #
+# An fpm image answers FastCGI only, so the start helpers put a web tier in front of it: an nginx container with
+# tests/fpm/nginx.conf on a network of the test, serving the mounted application's public directory and passing the
+# entry script to PHP-FPM. HTTP_URL then points to nginx; HTTPS_URL stays empty.
+#
 # Containers are named image-contract-<run id>-<test number>-<n> and removed after each test, together with the
-# derived images the test built (see teardown). Nothing else on the Docker host is touched.
+# networks and derived images the test created (see teardown). Nothing else on the Docker host is touched.
 #==============================================================================
 
 bats_require_minimum_version 1.5.0
 
 # The application every test serves: tests/fixture, copied to APP_DIR once per test and mounted at APP_TARGET, the
 # image's default application directory. A test that moves the application sets APP_TARGET for its start or run call
-# (`APP_TARGET=/app start_app APP_BASE_DIR=/app`).
+# (`APP_TARGET=/app start_app APP_BASE_DIR=/app`). The copy's public directory is APP_PUBLIC, the image's default
+# APP_PUBLIC_DIR: the fixture's web/ for apache, renamed to public/ for the other flavors.
 FIXTURE_DIR="${BATS_TEST_DIRNAME}/fixture"
 APP_DIR="${BATS_TEST_TMPDIR-}/app"
-APP_TARGET=/var/www/app
+if [[ "${IMAGE_FLAVOR-}" == apache ]]; then
+    APP_TARGET=/var/www/app
+    APP_PUBLIC=web
+else
+    APP_TARGET=/app
+    APP_PUBLIC=public
+fi
 
 # The host user. A project mounted from the host belongs to it, as in the README quick start.
 HOST_USER="$(id -u):$(id -g)"
@@ -47,10 +60,14 @@ DERIVED_IMAGE="image-contract-${CONTRACT_RUN_ID-}-${BATS_SUITE_TEST_NUMBER-}-der
 #------------------------------------------------------------------------------
 
 # Usage: prepare_app
-# Copies the fixture to APP_DIR, once per test, so a test can change the application before the container starts.
+# Copies the fixture to APP_DIR, once per test, so a test can change the application before the container starts. Its
+# public directory is APP_PUBLIC.
 prepare_app() {
     if [[ ! -d "$APP_DIR" ]]; then
         cp -R "$FIXTURE_DIR" "$APP_DIR"
+        if [[ "$APP_PUBLIC" != web ]]; then
+            mv "${APP_DIR}/web" "${APP_DIR}/${APP_PUBLIC}"
+        fi
         # readable by every user whatever the umask of the caller: a test may run the image as another user id.
         chmod -R a+rX "$APP_DIR"
     fi
@@ -68,21 +85,37 @@ share_app() {
 
 # Usage: start_app [NAME=value | docker run option]...
 # Starts the image the way the README quick start does: as the host user, with the fixture mounted at APP_TARGET from
-# APP_DIR, and HTTP and HTTPS published on loopback. Waits until it is ready; sets APP, HTTP_URL and HTTPS_URL.
+# APP_DIR, and HTTP and HTTPS published on loopback (for an fpm image, its web tier serves the same mount). Waits until
+# it is ready; sets APP, HTTP_URL and HTTPS_URL.
 # Do not pass `--user root` here: use start_container, which mounts nothing, so no host file changes its owner.
 start_app() {
+    # An fpm image shares the mount with its web tier, so on SELinux hosts it needs the shared label
+    local label=Z
     prepare_app
-    start_container --user "$HOST_USER" --volume "${APP_DIR}:${APP_TARGET}:Z" "$@"
+    if [[ "$IMAGE_FLAVOR" == fpm ]]; then
+        label=z
+    fi
+    WEB_APP_MOUNT="${APP_DIR}:${APP_TARGET}" start_container --user "$HOST_USER" \
+        --volume "${APP_DIR}:${APP_TARGET}:${label}" "$@"
 }
 
 # Usage: start_container [NAME=value | docker run option]...
 # Starts the image as it is, with its own user and nothing mounted, and HTTP and HTTPS published on loopback. Waits
 # until the container is ready and sets APP (its name), HTTP_URL and HTTPS_URL. The published container ports follow
-# APACHE_HTTP_PORT and APACHE_HTTPS_PORT when they are among the arguments.
+# APACHE_HTTP_PORT and APACHE_HTTPS_PORT when they are among the arguments. An fpm image gets its web tier
+# (start_web_tier); WEB_APP_MOUNT, set by start_app as host directory:container directory, is the application it serves.
 start_container() {
     docker_options "$@"
     new_container
     APP="$CONTAINER"
+    if [[ "$IMAGE_FLAVOR" == fpm ]]; then
+        new_network
+        docker run --detach --pull never --name "$APP" --label "image-contract.run=${CONTRACT_RUN_ID}" \
+            --env COMPOSER_DISABLE_NETWORK=1 --network "$NETWORK" "${DOCKER_OPTIONS[@]}" "$IMAGE" >/dev/null
+        wait_until_ready
+        start_web_tier
+        return
+    fi
     docker run --detach --pull never --name "$APP" --label "image-contract.run=${CONTRACT_RUN_ID}" \
         --env COMPOSER_DISABLE_NETWORK=1 \
         --publish "127.0.0.1::${CONTAINER_HTTP_PORT}" --publish "127.0.0.1::${CONTAINER_HTTPS_PORT}" \
@@ -90,6 +123,40 @@ start_container() {
     wait_until_ready
     HTTP_URL="http://$(docker port "$APP" "${CONTAINER_HTTP_PORT}/tcp" | head -n 1)"
     HTTPS_URL="https://$(docker port "$APP" "${CONTAINER_HTTPS_PORT}/tcp" | head -n 1)"
+}
+
+# Starts the web tier of the fpm container APP on its network: nginx with tests/fpm/nginx.conf, the public directory of
+# the application (CONTAINER_PUBLIC_DIR under the container directory of WEB_APP_MOUNT, mounted read-only at the same
+# path) as its document root, and FastCGI to APP on port 9000. Publishes its port 8080 on loopback, waits until it
+# answers and sets WEB (its name), HTTP_URL, and HTTPS_URL to nothing.
+start_web_tier() {
+    local source="${WEB_APP_MOUNT-}" target="${WEB_APP_MOUNT-}" deadline=$((SECONDS + 30))
+    local -a mount=()
+    source="${source%%:*}"
+    target="${target#*:}"
+    if [[ -z "${WEB_APP_MOUNT-}" ]]; then
+        target="$APP_TARGET"
+    else
+        mount=(--volume "${source}:${target}:ro,z")
+    fi
+    sed -e "s|@DOCUMENT_ROOT@|${target}/${CONTAINER_PUBLIC_DIR}|" -e "s|@FASTCGI@|${APP}:9000|" \
+        "${BATS_TEST_DIRNAME}/fpm/nginx.conf" >"${BATS_TEST_TMPDIR}/nginx-${APP}.conf"
+    chmod a+r "${BATS_TEST_TMPDIR}/nginx-${APP}.conf"
+    new_container
+    WEB="$CONTAINER"
+    docker run --detach --pull never --name "$WEB" --label "image-contract.run=${CONTRACT_RUN_ID}" \
+        --network "$NETWORK" --publish 127.0.0.1::8080 "${mount[@]}" \
+        --volume "${BATS_TEST_TMPDIR}/nginx-${APP}.conf:/etc/nginx/conf.d/default.conf:ro,z" \
+        "$CONTRACT_WEB_IMAGE" >/dev/null
+    HTTP_URL="http://$(docker port "$WEB" 8080/tcp | head -n 1)"
+    HTTPS_URL=""
+    until [[ "$(http_status /)" != 000 ]]; do
+        if ((SECONDS >= deadline)); then
+            printf 'The web tier %s did not answer within 30 seconds.\n' "$WEB" >&2
+            return 1
+        fi
+        sleep 0.1
+    done
 }
 
 # Usage: run_app [NAME=value | docker run option]... [-- command [argument...]]
@@ -216,12 +283,16 @@ milliseconds_until_docker_healthy() {
 # `busy` computing, which a signal cannot cut short. Waits until PHP runs it (the marker file the fixture creates, up to
 # 10 seconds) and fails when it does not start in time or has already ended. finish_slow_request collects the answer.
 start_slow_request() {
-    local marker="slow-${CONTRACT_RUN_ID}-${BATS_SUITE_TEST_NUMBER}-${RANDOM}" query="seconds=$1"
+    local marker="slow-${CONTRACT_RUN_ID}-${BATS_SUITE_TEST_NUMBER}-${RANDOM}" query="seconds=$1" path=/slow.php
     local deadline=$((SECONDS + 10))
     if [[ "${2:-}" == busy ]]; then
         query+="&busy=1"
     fi
-    http_get "/slow.php?${query}&marker=${marker}" >"${BATS_TEST_TMPDIR}/request-body" 2>/dev/null &
+    # The web tier of an fpm image executes the entry script only, which runs slow.php for /slow
+    if [[ "$IMAGE_FLAVOR" == fpm ]]; then
+        path=/slow
+    fi
+    http_get "${path}?${query}&marker=${marker}" >"${BATS_TEST_TMPDIR}/request-body" 2>/dev/null &
     SLOW_REQUEST=$!
     until docker exec "$APP" test -e "/tmp/${marker}.started" 2>/dev/null; do
         if ((SECONDS >= deadline)); then
@@ -456,6 +527,18 @@ only_for_variants() {
     skip "applies to ${variants// / and } only"
 }
 
+# Usage: only_for_flavors <flavor>...
+# Skips the test unless the image is one of the flavors.
+only_for_flavors() {
+    local flavor flavors="$*"
+    for flavor in "$@"; do
+        if [[ "$IMAGE_FLAVOR" == "$flavor" ]]; then
+            return 0
+        fi
+    done
+    skip "applies to the ${flavors// / and } flavor${2:+s} only"
+}
+
 # Usage: known_failure <reason>
 # Marks a documented behaviour that the image does not meet yet. The test is reported as skipped with the reason, so
 # the gate stays usable while the defect is open; remove the call together with the fix.
@@ -473,19 +556,21 @@ lines() {
     printf '%s\n' "$@"
 }
 
-# Sets DOCKER_OPTIONS from start/run arguments and CONTAINER_HTTP_PORT and CONTAINER_HTTPS_PORT from the port
-# variables among them.
+# Sets DOCKER_OPTIONS from start/run arguments, CONTAINER_HTTP_PORT and CONTAINER_HTTPS_PORT from the port variables
+# among them, and CONTAINER_PUBLIC_DIR from APP_PUBLIC_DIR (the web tier of an fpm image serves it).
 docker_options() {
     local argument
     DOCKER_OPTIONS=()
     CONTAINER_HTTP_PORT=80
     CONTAINER_HTTPS_PORT=443
+    CONTAINER_PUBLIC_DIR="$APP_PUBLIC"
     for argument in "$@"; do
         if [[ "$argument" =~ ^[A-Z][A-Z0-9_]*= ]]; then
             DOCKER_OPTIONS+=(--env "$argument")
             case "$argument" in
                 APACHE_HTTP_PORT=*) CONTAINER_HTTP_PORT="${argument#*=}" ;;
                 APACHE_HTTPS_PORT=*) CONTAINER_HTTPS_PORT="${argument#*=}" ;;
+                APP_PUBLIC_DIR=?*) CONTAINER_PUBLIC_DIR="${argument#*=}" ;;
             esac
         else
             DOCKER_OPTIONS+=("$argument")
@@ -504,9 +589,18 @@ new_container() {
     printf '%s\n' "$CONTAINER" >>"$record"
 }
 
+# Sets NETWORK to the network of the test, created on first use and recorded for teardown.
+new_network() {
+    NETWORK="image-contract-${CONTRACT_RUN_ID}-${BATS_SUITE_TEST_NUMBER}-network"
+    if ! docker network inspect "$NETWORK" >/dev/null 2>&1; then
+        docker network create --label "image-contract.run=${CONTRACT_RUN_ID}" "$NETWORK" >/dev/null
+        printf '%s\n' "$NETWORK" >>"${BATS_TEST_TMPDIR}/networks"
+    fi
+}
+
 # Runs after every test: when the test failed, prints the last log lines of each container it started; then removes
-# those containers and the derived images the test built, and makes the files that www-data created in a shared
-# application (share_app) removable by the host user.
+# those containers, the networks and the derived images the test created, and makes the files that www-data created in
+# a shared application (share_app) removable by the host user again.
 teardown() {
     local name
     if [[ -f "${BATS_TEST_TMPDIR}/containers" ]]; then
@@ -517,6 +611,11 @@ teardown() {
             fi
             docker rm --force "$name" >/dev/null 2>&1 || true
         done <"${BATS_TEST_TMPDIR}/containers"
+    fi
+    if [[ -f "${BATS_TEST_TMPDIR}/networks" ]]; then
+        while IFS= read -r name; do
+            docker network rm "$name" >/dev/null 2>&1 || true
+        done <"${BATS_TEST_TMPDIR}/networks"
     fi
     if [[ -f "${BATS_TEST_TMPDIR}/shared-app" ]]; then
         docker run --rm --pull never --name "image-contract-${CONTRACT_RUN_ID}-${BATS_SUITE_TEST_NUMBER}-release" \

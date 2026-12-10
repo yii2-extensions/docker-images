@@ -45,6 +45,7 @@ jobs:
     outputs:
       created: ${{ steps.meta.outputs.created }}
       image: ${{ steps.meta.outputs.image }}
+      namespace: ${{ steps.meta.outputs.namespace }}
       php: ${{ steps.matrix.outputs.php }}
       release: ${{ steps.meta.outputs.release }}
       revision: ${{ steps.meta.outputs.revision }}
@@ -67,7 +68,9 @@ jobs:
           sparse-checkout: .github/scripts
 
       # `release` is the version of the release tag being built (also on the weekly rebuild, where `version` is empty),
-      # for the OCI version label; empty for any other ref.
+      # for the OCI version label; empty for any other ref. `namespace` holds one image repository per flavor
+      # (docker-bake.hcl); `image` is the apache repository, which also holds the registry build cache and is the only
+      # repository of a bake file from before the flavors (a weekly rebuild of an older release).
       - name: Compute image metadata.
         id: meta
         working-directory: source
@@ -82,6 +85,7 @@ jobs:
           {
             echo "created=$(date -u +%Y-%m-%dT%H:%M:%SZ)"
             echo "image=ghcr.io/${OWNER,,}/apache"
+            echo "namespace=ghcr.io/${OWNER,,}"
             echo "release=${release}"
             echo "revision=$(git rev-parse HEAD)"
           } >> "$GITHUB_OUTPUT"
@@ -91,11 +95,14 @@ jobs:
         working-directory: source
         run: bash ../ci/.github/scripts/bake-matrix.sh image
 
+  # One job per PHP version and architecture builds and tests the images of every flavor, which share their extension
+  # stages (and the fpm and cli images their root filesystem layer); nine images to test take about three times as long
+  # as the three of the apache flavor alone did.
   build:
     name: PHP ${{ matrix.php.version }} ${{ matrix.arch }}
     needs: matrix
     runs-on: ${{ matrix.runner }}
-    timeout-minutes: 120
+    timeout-minutes: 180
     continue-on-error: ${{ matrix.php.experimental }}
 
     permissions:
@@ -119,6 +126,7 @@ jobs:
       BAKE_PLATFORM: linux/${{ matrix.arch }}
       CREATED: ${{ needs.matrix.outputs.created }}
       IMAGE: ${{ needs.matrix.outputs.image }}
+      NAMESPACE: ${{ needs.matrix.outputs.namespace }}
       RELEASE: ${{ needs.matrix.outputs.release }}
       REVISION: ${{ needs.matrix.outputs.revision }}
       VERSION: ${{ inputs.version }}
@@ -161,7 +169,7 @@ jobs:
           username: ${{ github.actor }}
           password: ${{ github.token }}
 
-      - name: Build all variants.
+      - name: Build every flavor and variant.
         working-directory: source
         env:
           BAKE_CACHE_WRITE: ${{ inputs.cache-write }}
@@ -229,6 +237,7 @@ jobs:
       BAKE_PLATFORMS: linux/amd64 linux/arm64
       BAKE_ROLLING: ${{ inputs.rolling }}
       IMAGE: ${{ needs.matrix.outputs.image }}
+      NAMESPACE: ${{ needs.matrix.outputs.namespace }}
       VERSION: ${{ inputs.version }}
 
     steps:

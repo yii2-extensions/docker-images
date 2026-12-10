@@ -8,6 +8,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## v2.6.0 Under development
 
 - feat: add `APP_BASE_DIR` and `APP_PUBLIC_DIR`, `/etc/entrypoint.d` hooks, a graceful stop, a 1s health start interval and namespaced labels.
+- feat: add the `fpm` and `cli` image flavors, built with `apache` from one Dockerfile that shares PHP, extensions and entrypoint.
 
 ## v2.5.0 November 30, 2026
 

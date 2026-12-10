@@ -4,7 +4,8 @@
 #==============================================================================
 
 print_banner() {
-    local service_name="${SERVICE_TYPE:-apache}"
+    # SERVICE_TYPE is set by the apache image (apache-fpm) only
+    local service_name="${SERVICE_TYPE:-$YII2_FLAVOR}"
     local build="${BUILD_TYPE:-dev}"
     local php
     php="$(php -n -r 'echo PHP_VERSION;' 2>/dev/null || echo unknown)"

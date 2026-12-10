@@ -1,15 +1,17 @@
 #!/usr/bin/env bash
-# Runs the public image contract tests (tests/run.sh) against every image of one PHP version on this runner.
+# Runs the public image contract tests (tests/run.sh) against every image of one PHP version on this runner, the images
+# of every flavor; tests/run.sh selects the tests of each image's flavor from its labels.
 #
 # Usage: .github/scripts/bake-test.sh <build|digest>
 #
 # build   tests the images that `bake-build.sh build` loaded into the local Docker image store (BAKE_LOAD=true), by
 #         their first tag.
-# digest  pulls every image that `bake-build.sh digest` pushed, by the digest recorded in BAKE_METADATA_FILE, and
-#         tests it by that digest. When every image passed, writes BAKE_TESTED_FILE with the same shape as the
-#         metadata file, so bake-merge.sh can refuse to publish a digest that was not tested. The digest is that of an
-#         image index holding one platform image and its attestations; Docker pulls and runs that platform image,
-#         the one the published manifest list references.
+# digest  pulls every image that `bake-build.sh digest` pushed, by the digest recorded in BAKE_METADATA_FILE from the
+#         repository the bake file names for it (bake-targets.sh), and tests it by that digest. Once tested, the pulled
+#         image is removed again to keep the runner's disk free. When every image passed, writes BAKE_TESTED_FILE with
+#         the same shape as the metadata file, so bake-merge.sh can refuse to publish a digest that was not tested. The
+#         digest is that of an image index holding one platform image and its attestations; Docker pulls and runs that
+#         platform image, the one the published manifest list references.
 #
 # Every variant is tested even when an earlier one fails; the script fails when any did. Tests are never retried.
 #
@@ -20,7 +22,7 @@
 #   BAKE_METADATA_FILE       Metadata file written by `bake-build.sh digest` (digest only).
 #   BAKE_TESTED_FILE         File to write with the tested digests (digest only).
 #   BATS                     bats executable, passed on to tests/run.sh.
-#   IMAGE, VERSION are read by docker-bake.hcl itself.
+#   IMAGE, NAMESPACE, VERSION are read by docker-bake.hcl itself.
 set -euo pipefail
 
 docker_bin="${DOCKER:-docker}"
@@ -31,8 +33,11 @@ die() {
     exit 1
 }
 
+# shellcheck source=.github/scripts/bake-targets.sh
+source "$(dirname "${BASH_SOURCE[0]}")/bake-targets.sh"
+
 [[ "$mode" == build || "$mode" == digest ]] || die "Usage: $0 <build|digest>"
-: "${BAKE_PHP:?BAKE_PHP is required}" "${IMAGE:?IMAGE is required}"
+: "${BAKE_PHP:?BAKE_PHP is required}"
 if [[ "$mode" == digest ]]; then
     : "${BAKE_METADATA_FILE:?BAKE_METADATA_FILE is required in digest mode}"
     : "${BAKE_TESTED_FILE:?BAKE_TESTED_FILE is required in digest mode}"
@@ -49,24 +54,24 @@ fi
 
 bake_json="$("$docker_bin" buildx bake --print image)" || die "bake --print image failed."
 
-# One line per image target of this PHP version: name<TAB>variant<TAB>first tag.
-mapfile -t plan < <(jq -r --arg php "$BAKE_PHP" '
+# One line per image target of this PHP version: name<TAB>variant<TAB>first tag<TAB>repository.
+mapfile -t plan < <(jq -r --arg php "$BAKE_PHP" "${BAKE_JQ_REPOSITORY}"'
     .target | to_entries[] | select(.value.args.PHP_VERSION == $php)
-    | "\(.key)\t\(.value.args.BUILD_TYPE)\t\(.value.tags[0])"
+    | "\(.key)\t\(.value.args.BUILD_TYPE)\t\(.value.tags[0])\t\(.value | repository)"
 ' <<<"$bake_json" | sort)
 [[ ${#plan[@]} -gt 0 ]] || die "No image target for PHP ${BAKE_PHP}."
 
 failed=()
 tested='{}'
 for entry in "${plan[@]}"; do
-    IFS=$'\t' read -r target variant tag <<<"$entry"
+    IFS=$'\t' read -r target variant tag repository <<<"$entry"
     digest_target="digest-${target#image-}"
 
     reference="$tag"
     if [[ "$mode" == digest ]]; then
         digest="$(jq -r --arg t "$digest_target" '.[$t]["containerimage.digest"] // empty' "$BAKE_METADATA_FILE")"
         [[ "$digest" =~ ^sha256:[0-9a-f]{64}$ ]] || die "${digest_target}: no digest in ${BAKE_METADATA_FILE}."
-        reference="${IMAGE}@${digest}"
+        reference="${repository}@${digest}"
         "$docker_bin" pull --quiet "$reference" >/dev/null || die "Cannot pull ${reference}."
     fi
 
@@ -89,6 +94,10 @@ for entry in "${plan[@]}"; do
         failed+=("$target")
     elif [[ "$mode" == digest ]]; then
         tested="$(jq --arg t "$digest_target" --arg d "$digest" '. + {($t): {"containerimage.digest": $d}}' <<<"$tested")"
+    fi
+    # A pulled image is not needed after its tests; the platform image of an index pulled by digest has no other name
+    if [[ "$mode" == digest ]]; then
+        "$docker_bin" image rm "$reference" >/dev/null 2>&1 || true
     fi
 done
 

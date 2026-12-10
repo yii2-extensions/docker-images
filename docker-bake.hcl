@@ -1,19 +1,29 @@
 #==============================================================================
 # Yii2 Docker - Build definition for docker buildx bake
 #
-# Target families (matrix over PHP version x variant, dot replaced by dash):
-#   image-<php>-<variant>   tagged image, Dockerfile target "final"
-#   digest-<php>-<variant>  untagged image pushed by digest (CI manifest merge)
+# Every flavor (FLAVORS) is its own image repository, NAMESPACE/<flavor>, built from the Dockerfile target of the same
+# name for every PHP version and variant (dot replaced by dash):
+#   image-<flavor>-<php>-<variant>   tagged image
+#   digest-<flavor>-<php>-<variant>  untagged image pushed by digest (CI manifest merge)
+#   image-<php>-<variant>            the apache image under the target names of the earlier releases, and
+#   digest-<php>-<variant>           the same for digest-*
 #
 # Examples:
-#   docker buildx bake                               # stable image-* targets
-#   docker buildx bake image-8-5-prod --load         # one image into the local store
-#   docker buildx bake --print image                 # every image-* target as JSON
+#   docker buildx bake                                  # every stable image of every flavor
+#   docker buildx bake image-fpm-8-5-prod --load        # one image into the local store
+#   docker buildx bake image-8-5-prod --load            # the apache image, by its earlier target name
+#   docker buildx bake --print image                    # every image-<flavor>-* target as JSON
 #==============================================================================
 
-# Image repository the tags are generated for.
+# Registry and owner of the image repositories; each flavor is the repository <NAMESPACE>/<flavor>.
+variable "NAMESPACE" {
+  default = "ghcr.io/yii2-extensions"
+}
+
+# Repository of the apache images when set, instead of <NAMESPACE>/apache: the variable that named the one image
+# repository before the flavors, kept so that its earlier uses (IMAGE=... docker buildx bake image-8-5-prod) still work.
 variable "IMAGE" {
-  default = "ghcr.io/yii2-extensions/apache"
+  default = ""
 }
 
 # Release version without the leading "v"; adds the "-v<VERSION>" tags when set.
@@ -28,7 +38,7 @@ variable "RELEASE" {
   default = ""
 }
 
-# PHP version whose "prod" variant also receives the "latest" tag.
+# PHP version whose "prod" variant also receives the "latest" tag of each repository.
 variable "LATEST_PHP" {
   default = "8.5"
 }
@@ -41,6 +51,12 @@ variable "CREATED" {
 # OCI "revision" label (VCS commit); omitted when empty.
 variable "REVISION" {
   default = ""
+}
+
+# Image flavors, each a Dockerfile target and an image repository: Apache in front of PHP-FPM, PHP-FPM alone, and the
+# PHP command line. Their titles, descriptions and io.github.yii2-extensions.flavor labels live in the Dockerfile.
+variable "FLAVORS" {
+  default = ["apache", "fpm", "cli"]
 }
 
 # Supported PHP versions. "base" is the tag prefix of the upstream php image; a version whose "base" differs from
@@ -70,10 +86,51 @@ variable "VARIANTS" {
   default = ["prod", "dev", "full"]
 }
 
+# Image repository of a flavor.
+function "repository" {
+  params = [flavor]
+  result = flavor == "apache" && IMAGE != "" ? IMAGE : "${NAMESPACE}/${flavor}"
+}
+
+# Target name suffix of a PHP version and variant, such as 8-5-prod.
+function "slug" {
+  params = [php, variant]
+  result = "${replace(php.version, ".", "-")}-${variant}"
+}
+
+# Build arguments of a PHP version and variant.
+function "build_args" {
+  params = [php, variant]
+  result = merge(
+    {
+      BUILD_TYPE   = variant
+      PHP_VERSION  = php.version
+      PHP_BASE_TAG = php.base
+    },
+    php.args,
+  )
+}
+
+# Tags of an image: rolling, frozen when VERSION is set, and "latest" for the prod variant of LATEST_PHP.
+function "image_tags" {
+  params = [flavor, php, variant]
+  result = concat(
+    ["${repository(flavor)}:${php.version}-debian-${variant}"],
+    VERSION != "" ? ["${repository(flavor)}:${php.version}-debian-${variant}-v${VERSION}"] : [],
+    php.version == LATEST_PHP && variant == "prod" ? ["${repository(flavor)}:latest"] : [],
+  )
+}
+
+# Output of an image pushed by digest only, into the repository of its flavor.
+function "digest_output" {
+  params = [flavor]
+  result = ["type=image,name=${repository(flavor)},push-by-digest=true,name-canonical=true,push=true"]
+}
+
 # Build settings shared by every target.
 target "_common" {
   context    = "."
-  dockerfile = "src/flavor/apache/Dockerfile"
+  dockerfile = "src/Dockerfile"
   labels = {
     for key, value in {
       "org.opencontainers.image.created"  = CREATED
@@ -86,52 +143,64 @@ target "_common" {
 # Tagged images.
 target "image" {
   inherits = ["_common"]
-  name     = "image-${replace(php.version, ".", "-")}-${variant}"
+  name     = "image-${flavor}-${slug(php, variant)}"
   matrix = {
+    flavor  = FLAVORS
     php     = PHP
     variant = VARIANTS
   }
-  target = "final"
-  args = merge(
-    {
-      BUILD_TYPE   = variant
-      PHP_VERSION  = php.version
-      PHP_BASE_TAG = php.base
-    },
-    php.args,
-  )
-  tags = concat(
-    ["${IMAGE}:${php.version}-debian-${variant}"],
-    VERSION != "" ? ["${IMAGE}:${php.version}-debian-${variant}-v${VERSION}"] : [],
-    php.version == LATEST_PHP && variant == "prod" ? ["${IMAGE}:latest"] : [],
-  )
+  target = flavor
+  args   = build_args(php, variant)
+  tags   = image_tags(flavor, php, variant)
 }
 
 # Per-architecture images pushed by digest, merged into a manifest list by CI.
 target "digest" {
   inherits = ["_common"]
-  name     = "digest-${replace(php.version, ".", "-")}-${variant}"
+  name     = "digest-${flavor}-${slug(php, variant)}"
+  matrix = {
+    flavor  = FLAVORS
+    php     = PHP
+    variant = VARIANTS
+  }
+  target = flavor
+  args   = build_args(php, variant)
+  output = digest_output(flavor)
+}
+
+# The apache targets under the names of the releases before the flavors (image-8-5-prod, digest-8-5-prod), so that the
+# documented commands keep working: the same build, tags and output as image-apache-* and digest-apache-*.
+target "image-earlier-names" {
+  inherits = ["_common"]
+  name     = "image-${slug(php, variant)}"
   matrix = {
     php     = PHP
     variant = VARIANTS
   }
-  target = "final"
-  args = merge(
-    {
-      BUILD_TYPE   = variant
-      PHP_VERSION  = php.version
-      PHP_BASE_TAG = php.base
-    },
-    php.args,
-  )
-  output = ["type=image,name=${IMAGE},push-by-digest=true,name-canonical=true,push=true"]
+  target = "apache"
+  args   = build_args(php, variant)
+  tags   = image_tags("apache", php, variant)
 }
 
-# Stable images only; experimental versions are built by naming their targets explicitly.
+target "digest-earlier-names" {
+  inherits = ["_common"]
+  name     = "digest-${slug(php, variant)}"
+  matrix = {
+    php     = PHP
+    variant = VARIANTS
+  }
+  target = "apache"
+  args   = build_args(php, variant)
+  output = digest_output("apache")
+}
+
+# Stable images of every flavor; experimental versions are built by naming their targets explicitly.
 group "default" {
   targets = flatten([
-    for php in PHP : [
-      for variant in VARIANTS : "image-${replace(php.version, ".", "-")}-${variant}"
-    ] if php.base == php.version
+    for flavor in FLAVORS : [
+      for php in PHP : [
+        for variant in VARIANTS : "image-${flavor}-${slug(php, variant)}"
+      ] if php.base == php.version
+    ]
   ])
 }

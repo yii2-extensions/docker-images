@@ -45,6 +45,12 @@ fi
     echo 'Expected an image with an io.github.yii2-extensions.build.type or build.type label.' >&2
     exit 1
 }
+# The checks below talk HTTP and HTTPS to Apache; images before the flavor label are all apache images.
+flavor="$(docker image inspect --format '{{index .Config.Labels "io.github.yii2-extensions.flavor"}}' "$image")"
+[[ -z "$flavor" || "$flavor" == apache ]] || {
+    echo "This helper checks the apache flavor; ${image} is the ${flavor} flavor. No resources were created." >&2
+    exit 1
+}
 docker image inspect --format 'Image {{.Id}} Platform {{.Os}}/{{.Architecture}} User {{.Config.User}}' "$image"
 
 work="$(mktemp -d "${TMPDIR:-/tmp}/yii2-docker-check.XXXXXXXX")"

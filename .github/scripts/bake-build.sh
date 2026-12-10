@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
-# Builds every bake target of one family for one PHP version on one platform in a single invocation.
+# Builds every bake target of one family for one PHP version on one platform in a single invocation: the images of
+# every flavor, which share their extension stages, so those are built once.
 #
 # Usage: .github/scripts/bake-build.sh <build|digest>
 #
@@ -12,18 +13,24 @@
 # The attestation options are set here, not in docker-bake.hcl, so a release rebuilt from an older tag, whose bake file
 # predates them, is attested the same way. On GitHub Actions the provenance names the workflow run as its builder.
 #
+# Every target is built into or pushed to the image repository its bake file names (bake-targets.sh): one per flavor
+# since the flavors, IMAGE before. The registry build cache of the PHP version and platform stays in IMAGE, written by
+# the full target of that repository, whose stages hold every extension the flavors share.
+#
 # Building and pushing are retried, so a transient network failure (PECL, Debian mirrors, registries) does not fail
 # the job; BuildKit keeps the completed layers and runs a failed step again from a clean snapshot.
 #
 # Environment:
 #   BAKE_PHP            PHP version, as in the PHP_VERSION build arg (for example `8.5`).
 #   BAKE_PLATFORM       Target platform (for example `linux/arm64`).
-#   BAKE_CACHE_WRITE    `true` to export the registry build cache of the `full` image (build mode only).
+#   BAKE_CACHE_WRITE    `true` to export the registry build cache of the `full` image of IMAGE (build mode only).
 #   BAKE_LOAD           `true` to load the built images into the local Docker image store (build mode only).
 #   BAKE_METADATA_FILE  Metadata file to write (digest only).
 #   BAKE_ATTEMPTS       Attempts for the build or the push (digest), default 3.
 #   BAKE_RETRY_DELAY    Seconds before the first retry, doubled for each further retry, default 30.
-#   IMAGE, VERSION, RELEASE, CREATED, REVISION are read by docker-bake.hcl itself.
+#   IMAGE               Repository of the registry build cache; also the image repository of a bake file from before
+#                       the flavors, which reads it, as the current one reads it for the apache repository.
+#   NAMESPACE, VERSION, RELEASE, CREATED, REVISION are read by docker-bake.hcl itself.
 set -euo pipefail
 
 docker_bin="${DOCKER:-docker}"
@@ -35,6 +42,9 @@ die() {
     printf '::error::%s\n' "$1" >&2
     exit 1
 }
+
+# shellcheck source=.github/scripts/bake-targets.sh
+source "$(dirname "${BASH_SOURCE[0]}")/bake-targets.sh"
 
 # Usage: bake_with_retry <description> <bake arguments...>
 bake_with_retry() {
@@ -69,9 +79,11 @@ mapfile -t targets < <(jq -r --arg php "$BAKE_PHP" \
     '.target | to_entries[] | select(.value.args.PHP_VERSION == $php) | .key' <<<"$bake_json" | sort)
 [[ ${#targets[@]} -gt 0 ]] || die "No '${mode}' target for PHP ${BAKE_PHP}."
 
-full_target="$(jq -r --arg php "$BAKE_PHP" \
-    '.target | to_entries[] | select(.value.args.PHP_VERSION == $php and .value.args.BUILD_TYPE == "full") | .key' \
-    <<<"$bake_json" | head -n 1)"
+# The full target of the cache repository holds every extension stage; another full target only when it has none.
+full_target="$(jq -r --arg php "$BAKE_PHP" --arg cache "$IMAGE" "${BAKE_JQ_REPOSITORY}"'
+    [.target | to_entries[] | select(.value.args.PHP_VERSION == $php and .value.args.BUILD_TYPE == "full")]
+    | (map(select(.value | repository == $cache)) + .) | first | .key // empty
+' <<<"$bake_json")"
 
 args=(buildx bake)
 for target in "${targets[@]}"; do
@@ -122,5 +134,6 @@ for target in "${targets[@]}"; do
         application/vnd.oci.image.index.v1+json | application/vnd.docker.distribution.manifest.list.v2+json) ;;
         *) die "${target}: pushed '${media_type:-unknown}', not an image index with attestations." ;;
     esac
-    printf '%s %s@%s\n' "$target" "$IMAGE" "$digest"
+    repository="$(jq -r --arg t "$target" "${BAKE_JQ_REPOSITORY}"' .target[$t] | repository' <<<"$bake_json")"
+    printf '%s %s@%s\n' "$target" "$repository" "$digest"
 done

@@ -4,10 +4,15 @@
 #==============================================================================
 
 composer_install() {
-    # Explicit value wins; otherwise skip by default in prod builds (dependencies belong in the application image)
+    # Explicit value wins; otherwise skip by default in prod builds (dependencies belong in the application image) and in
+    # the cli flavor, whose command is the user's own and may be Composer itself
     local skip="${SKIP_COMPOSER_INSTALL:-}"
+    local default_for="${BUILD_TYPE:-unknown} build"
     if [[ -z "$skip" ]]; then
-        if [[ "${BUILD_TYPE:-}" == "prod" ]]; then
+        if [[ "$YII2_FLAVOR" == cli ]]; then
+            skip=true
+            default_for="the cli image"
+        elif [[ "${BUILD_TYPE:-}" == "prod" ]]; then
             skip=true
         else
             skip=false
@@ -15,7 +20,7 @@ composer_install() {
     fi
 
     if [[ "$skip" == "true" ]]; then
-        log INFO "Skipping Composer install (SKIP_COMPOSER_INSTALL=${SKIP_COMPOSER_INSTALL:-unset, default for ${BUILD_TYPE:-unknown} build})"
+        log INFO "Skipping Composer install (SKIP_COMPOSER_INSTALL=${SKIP_COMPOSER_INSTALL:-unset, default for ${default_for}})"
         return 0
     fi
 

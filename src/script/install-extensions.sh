@@ -26,10 +26,15 @@ die() {
     exit 1
 }
 
-# Prints the directories holding PHP, its extensions, Apache, Node.js and the vendor client libraries.
+# Prints the given paths that exist (PHP, its extensions, Apache, Node.js), then the directories of the vendor client
+# libraries when present. Only the apache image has the Apache paths, and find fails on a missing starting point.
 binary_dirs() {
     local dir
-    printf '%s\n' "$@"
+    for dir in "$@"; do
+        if [[ -e "$dir" ]]; then
+            printf '%s\n' "$dir"
+        fi
+    done
     for dir in /opt/microsoft /usr/lib/oracle; do
         if [[ -d "$dir" ]]; then
             printf '%s\n' "$dir"

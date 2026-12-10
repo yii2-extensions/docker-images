@@ -2,7 +2,12 @@
 set -euo pipefail
 
 #==============================================================================
-# Docker Entrypoint - Generic for all services
+# Docker Entrypoint - shared by every flavor
+#
+# The library (common/*.sh) holds the shared startup steps and, in
+# 05-flavor.sh and 30-<flavor>.sh, the constants and entry points of the
+# image's flavor: flavor_environment, flavor_configure, flavor_start (the
+# image's own process when no command is given) and flavor_exec (a command).
 #==============================================================================
 
 # Load common functionalities
@@ -12,20 +17,14 @@ done
 
 # Main execution
 main() {
-    # Docker and Compose remove an image variable passed without a value (-e VAR with VAR unset on the host), and
-    # supervisord refuses its configuration when %(ENV_PHP_DISABLE_FUNCTIONS)s cannot be expanded. Restore the
-    # Dockerfile default in that case; an explicitly empty value stays empty.
-    export PHP_DISABLE_FUNCTIONS="${PHP_DISABLE_FUNCTIONS-exec,passthru,shell_exec,system,proc_open,popen}"
-    # supervisord reads it for the stopwaitsecs of Apache (conf.d/apache2.conf), so it must always be set
-    YII2_APACHE_STOPWAITSECS="$(apache_stop_wait_seconds)"
-    export YII2_APACHE_STOPWAITSECS
+    flavor_environment
 
     print_banner
 
     if is_root; then
-        log INFO "Running as root (opt-in): initializing as root, Apache and PHP-FPM workers run as www-data"
+        log INFO "Running as root (opt-in): ${YII2_ROOT_MODE_MESSAGE}"
     else
-        log INFO "Running as $(current_user_label): the whole stack runs as this user"
+        log INFO "Running as $(current_user_label): ${YII2_USER_MODE_MESSAGE}"
     fi
 
     # Application paths (APP_BASE_DIR, APP_PUBLIC_DIR), runtime state for the running user, application directories
@@ -33,12 +32,8 @@ main() {
     runtime_prepare
     setup_directories
 
-    # Apache ports, defines, SSL certificates and health endpoints
-    local apache=false
-    if [[ "${SERVICE_TYPE:-}" == "apache-fpm" ]] && command -v apache2 >/dev/null 2>&1; then
-        apache=true
-        apache_configure
-    fi
+    # Configuration of the flavor: Apache ports, defines, SSL certificates and health endpoints, or PHP-FPM settings
+    flavor_configure
 
     # Set final permissions
     if is_root && [[ -d "$APP_BASE_DIR" ]]; then
@@ -62,18 +57,11 @@ main() {
     log INFO "Starting services..."
     echo "" >&2
 
-    # If no command specified, start supervisor
+    # Without a command, start the flavor's own process (supervisord, PHP-FPM)
     if [[ $# -eq 0 ]]; then
-        if [[ "$apache" == true ]]; then
-            apache_check_ports
-        fi
-        # As root, --user root states the choice and silences the supervisord privilege warning
-        if is_root; then
-            exec supervisord -c /etc/supervisor/supervisord.conf --user root
-        fi
-        exec supervisord -c /etc/supervisor/supervisord.conf
+        flavor_start
     else
-        exec "$@"
+        flavor_exec "$@"
     fi
 }
 

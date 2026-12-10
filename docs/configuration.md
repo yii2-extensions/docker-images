@@ -3,18 +3,32 @@
 Every setting is an environment variable read when the container starts. The default is the value set by the image or,
 when the image does not set the variable, the value the entrypoint falls back to.
 
+The three flavors share the entrypoint and read the variables that concern them:
+
+| Sections                                                                                 | `apache` | `fpm` | `cli` |
+| ---------------------------------------------------------------------------------------- | -------- | ----- | ----- |
+| Application directory, Entrypoint, Service wait, Composer, Yii migrations, Startup hooks | yes      | yes   | yes   |
+| Apache and HTTPS, MPM event, Health endpoints                                            | yes      |       |       |
+| PHP-FPM health check                                                                     |          | yes   |       |
+| PHP-FPM status, PHP, PHP-FPM pool                                                        | yes      | yes   |       |
+| Stopping                                                                                 | yes      | yes   | yes   |
+| Xdebug (`dev` and `full`)                                                                | yes      | yes   | yes   |
+
 ## Startup sequence
 
 The entrypoint runs these steps in order and then starts the command.
 
-1. Prints a banner with the variant, PHP version, user, `YII_ENV` and `YII_DEBUG`.
-2. Checks the [application directory](#application-directory), creates the runtime state in `/run/yii2` and the
-   application directories, configures Apache, fixes permissions (root).
+1. Prints a banner with the flavor, variant, PHP version, user, `YII_ENV` and `YII_DEBUG`.
+2. Checks the [application directory](#application-directory), creates the runtime state in `/run/yii2` (`apache`,
+   `fpm`) and the application directories, configures Apache (`apache`) or checks the PHP-FPM settings (`fpm`), fixes
+   permissions (root).
 3. Waits for the configured services, when enabled.
 4. Runs `composer install`, unless skipped.
 5. Runs the Yii migrations, when enabled.
 6. Runs the [startup hooks](#startup-hooks) of a derived image, when it adds any.
-7. Starts `supervisord` (Apache and PHP-FPM) or, when a command is given, runs that command instead.
+7. Starts the image's own process, `supervisord` with Apache and PHP-FPM (`apache`) or PHP-FPM (`fpm`), or, when a
+   command is given, runs that command instead. The `cli` flavor always has a command, `php -a` by default, and runs it
+   under `tini` (see [Stopping](#stopping)).
 
 Step 2 creates `runtime` under `APP_BASE_DIR` and `assets` and `uploads` under its `APP_PUBLIC_DIR` (`runtime`,
 `web/assets` and `web/uploads` under `/var/www/app` with the defaults) and writes the Apache ports and defines for
@@ -27,26 +41,28 @@ configuration files.
 ## Users and privileges
 
 The stack runs as the container user: `www-data` by default, any UID:GID with `--user` (no passwd entry needed), or root
-with `--user root`, where Apache and PHP-FPM drop their workers to `www-data`. `supervisord` cannot assign programs to
-another user unless it is root, so custom programs in `/etc/supervisor/conf.d` only keep `user=` lines in root mode.
+with `--user root`, where Apache and PHP-FPM drop their workers to `www-data` and a `cli` command runs as root.
+`supervisord` cannot assign programs to another user unless it is root, so custom programs in `/etc/supervisor/conf.d`
+of the `apache` flavor only keep `user=` lines in root mode.
 
-| Path                   | Content                                                                        |
-| ---------------------- | ------------------------------------------------------------------------------ |
-| `/run/yii2/apache`     | `runtime.env` (defines, ports, certificate paths), pid file, locks, SSL caches |
-| `/run/yii2/php`        | PHP-FPM socket                                                                 |
-| `/run/yii2/supervisor` | `supervisord` pid file and control socket                                      |
-| `/run/yii2/ssl`        | Generated self-signed certificate and key                                      |
-| `/run/yii2/sessions`   | PHP sessions (`PHP_SESSION_PATH`)                                              |
-| `/run/yii2/tmp`        | PHP upload and temporary files                                                 |
+| Path                   | Content                                                                        | Flavors         |
+| ---------------------- | ------------------------------------------------------------------------------ | --------------- |
+| `/run/yii2/apache`     | `runtime.env` (defines, ports, certificate paths), pid file, locks, SSL caches | `apache`        |
+| `/run/yii2/php`        | PHP-FPM socket                                                                 | `apache`        |
+| `/run/yii2/supervisor` | `supervisord` pid file and control socket                                      | `apache`        |
+| `/run/yii2/ssl`        | Generated self-signed certificate and key                                      | `apache`        |
+| `/run/yii2/sessions`   | PHP sessions (`PHP_SESSION_PATH`)                                              | `apache`, `fpm` |
+| `/run/yii2/tmp`        | PHP upload and temporary files                                                 | `apache`, `fpm` |
 
-The entrypoint creates these directories at every start for the running user; in root mode they belong to root, except
-`sessions` and `tmp`, which belong to `www-data`. `/etc/apache2/envvars` sources `runtime.env` only when the calling
-user owns it, so run `docker exec` as the container user (the default) to get the same Apache configuration. In root
-mode nothing that root sources, executes or loads as configuration is writable by `www-data`; in the non-root modes no
-process can become root.
+The entrypoint creates the directories of its flavor at every start for the running user; in root mode they belong to
+root, except `sessions` and `tmp`, which belong to `www-data`. The `cli` flavor keeps no state there: the command line
+uses `/tmp`. `/etc/apache2/envvars` sources `runtime.env` only when the calling user owns it, so run `docker exec` as
+the container user (the default) to get the same Apache configuration. In root mode nothing that root sources, executes
+or loads as configuration is writable by `www-data`; in the non-root modes no process can become root.
 
 A read-only root filesystem works with tmpfs mounts for the runtime state and the temporary directory, plus writable
-application directories when the application is part of the image:
+application directories when the application is part of the image (`/app/runtime` and `/app/public/assets` in the `fpm`
+and `cli` flavors):
 
 ```bash
 docker run -d --read-only --tmpfs /run/yii2:mode=1777 --tmpfs /tmp:mode=1777 \
@@ -54,21 +70,24 @@ docker run -d --read-only --tmpfs /run/yii2:mode=1777 --tmpfs /tmp:mode=1777 \
     -p 127.0.0.1:8080:80 -p 127.0.0.1:8443:443 my-app
 ```
 
-Ports 80 and 443 can be bound by a non-root user under `docker run` (Docker sets
+Ports 80 and 443 of the `apache` flavor can be bound by a non-root user under `docker run` (Docker sets
 `net.ipv4.ip_unprivileged_port_start=0`). Kubernetes and `--network host` usually keep the 1024 limit: set
 `APACHE_HTTP_PORT=8080` and `APACHE_HTTPS_PORT=8443` and map or expose those ports. The entrypoint stops with this
-remedy when a configured port is privileged for the running user.
+remedy when a configured port is privileged for the running user. PHP-FPM of the `fpm` flavor listens on port 9000 on
+every address of the container, for the web server on the same network; never publish that port.
 
 ## Application directory
 
-| Variable         | Default        | Description                                                                                  |
-| ---------------- | -------------- | -------------------------------------------------------------------------------------------- |
-| `APP_BASE_DIR`   | `/var/www/app` | Absolute path of the application; the startup directories, Composer and migrations use it.   |
-| `APP_PUBLIC_DIR` | `web`          | Public directory relative to `APP_BASE_DIR`: the document root, with `assets` and `uploads`. |
+| Variable         | Default                                          | Description                                                                                  |
+| ---------------- | ------------------------------------------------ | -------------------------------------------------------------------------------------------- |
+| `APP_BASE_DIR`   | `/var/www/app` (`apache`), `/app` (`fpm`, `cli`) | Absolute path of the application; the startup directories, Composer and migrations use it.   |
+| `APP_PUBLIC_DIR` | `web` (`apache`), `public` (`fpm`, `cli`)        | Public directory relative to `APP_BASE_DIR`: the document root, with `assets` and `uploads`. |
 
-The defaults are the paths of the earlier releases: a container that sets neither variable behaves as before. To mount
-the application at `/app` with a `public/` directory, as the Yii 22.0 basic template has it, on an unprivileged HTTP
-port without HTTPS:
+The `fpm` and `cli` flavors default to `/app` and `public/`, as the Yii 22.0 basic template and the runtime layers of
+the starter have it, with `WORKDIR /app`; the web server in front of `fpm` serves `APP_PUBLIC_DIR` and must see the
+application at the same path. In the `apache` flavor the defaults are the paths of the earlier releases: a container
+that sets neither variable behaves as before. To mount the application at `/app` with a `public/` directory in the
+`apache` flavor, on an unprivileged HTTP port without HTTPS:
 
 ```bash
 docker run -d --name app --user "$(id -u):$(id -g)" -p 127.0.0.1:8080:8080 \
@@ -82,16 +101,18 @@ docker run -d --name app --user "$(id -u):$(id -g)" -p 127.0.0.1:8080:8080 \
   gives the same directory unless they are changed too. The `assets` and `uploads` directories always follow
   `APP_PUBLIC_DIR`, also when `APACHE_DOCUMENT_ROOT` points elsewhere, as they followed `web/` before; prefer
   `APP_PUBLIC_DIR` for a public directory inside the application.
-- **Working directory.** The image keeps `WORKDIR /var/www/app`, and the entrypoint does not change directory. Set the
-  working directory to `APP_BASE_DIR` too (`-w /app`, Compose `working_dir: /app`), so that commands such as
-  `./yii migrate` given to `docker run`, `docker exec` or Compose start in the application.
+- **Working directory.** The `apache` image keeps `WORKDIR /var/www/app` (`/app` in the other flavors), and the
+  entrypoint does not change directory. Set the working directory to `APP_BASE_DIR` too when you move it (`-w /app`,
+  Compose `working_dir: /app`), so that commands such as `./yii migrate` given to `docker run`, `docker exec` or Compose
+  start in the application.
 - **Accepted values.** An unset or empty variable takes its default, also when it is removed from the container
   environment (`-e APP_BASE_DIR` while it is unset on the host); trailing slashes are ignored. The entrypoint stops with
   an error and a remedy when `APP_BASE_DIR` is not an absolute path, is `/`, or has `.` or `..` segments; when
-  `APP_PUBLIC_DIR` is an absolute path or has `.` or `..` segments, which could lead outside the application (serve such
-  a directory with `APACHE_DOCUMENT_ROOT` instead); and when either has a character other than letters, digits, dots,
-  underscores, hyphens and slashes. The values reach Apache directives, where `*`, `?` and `[` are wildcards and spaces
-  split arguments, and supervisord commands, so other characters are refused rather than escaped.
+  `APP_PUBLIC_DIR` is an absolute path or has `.` or `..` segments, which could lead outside the application (in the
+  `apache` flavor, serve such a directory with `APACHE_DOCUMENT_ROOT` instead); and when either has a character other
+  than letters, digits, dots, underscores, hyphens and slashes. The values reach Apache directives, where `*`, `?` and
+  `[` are wildcards and spaces split arguments, and supervisord commands, so other characters are refused rather than
+  escaped, in every flavor.
 - **Elsewhere.** The protection of the application's source directories (see [Apache and HTTPS](#apache-and-https))
   follows `APP_BASE_DIR`. The health check does not depend on these paths: its script is part of the image. Programs
   added to `/etc/supervisor/conf.d` can use `%(ENV_APP_BASE_DIR)s`, as the queue worker examples in `queue.conf` do.
@@ -103,7 +124,7 @@ docker run -d --name app --user "$(id -u):$(id -g)" -p 127.0.0.1:8080:8080 \
 | `DEBUG_ENTRYPOINT`   | `false`      | `true` prints debug messages from the entrypoint.                                                     |
 | `CUSTOM_DIRECTORIES` | empty        | Comma-separated list of extra directories to create and assign to `www-data` at startup (root only).  |
 | `BUILD_TYPE`         | variant      | Set by the image to `prod`, `dev` or `full`. Selects the Composer defaults below; do not override it. |
-| `SERVICE_TYPE`       | `apache-fpm` | Set by the image. Apache is configured only for `apache-fpm`; do not override it.                     |
+| `SERVICE_TYPE`       | `apache-fpm` | Set by the `apache` image. Apache is configured only for `apache-fpm`; do not override it.            |
 | `YII_ENV`            | empty        | Shown in the banner and the health response. `test` enables the service wait and skips migrations.    |
 | `YII_DEBUG`          | empty        | Shown in the banner.                                                                                  |
 
@@ -135,13 +156,17 @@ Only services whose host variable is set are checked.
 `composer.json` exists, with `--no-interaction --no-progress --optimize-autoloader --prefer-dist`. `--no-dev` is added
 when `YII_ENV=prod` or `BUILD_TYPE=prod`.
 
-| Variable                 | Default                              | Description                                                                                                  |
-| ------------------------ | ------------------------------------ | ------------------------------------------------------------------------------------------------------------ |
-| `SKIP_COMPOSER_INSTALL`  | `true` for `prod`, `false` otherwise | `true` skips the install. An explicit value always wins over the variant default.                            |
-| `FORCE_COMPOSER_INSTALL` | `false`                              | `true` installs even when `vendor/` already exists.                                                          |
-| `FIX_PERMS`              | `true`                               | As root, `true` runs `chown -R www-data:www-data` and `chmod -R g+rwX` on `APP_BASE_DIR` before the install. |
-| `FAIL_ON_COMPOSER_ERROR` | `false`                              | `true` exits with status 1 when the install fails; `false` logs and continues.                               |
-| `COMPOSER_HOME`          | `/var/www/.composer`                 | Set by the image.                                                                                            |
+The `cli` flavor skips it by default in every variant: its command is your own, often Composer itself or a CI step that
+installs with its own flags, and a worker that starts beside a web service must not install into the same `vendor/` at
+the same time. Set `SKIP_COMPOSER_INSTALL=false` to install before the command.
+
+| Variable                 | Default                                        | Description                                                                                                  |
+| ------------------------ | ---------------------------------------------- | ------------------------------------------------------------------------------------------------------------ |
+| `SKIP_COMPOSER_INSTALL`  | `true` for `prod` and `cli`, `false` otherwise | `true` skips the install. An explicit value always wins over the default.                                    |
+| `FORCE_COMPOSER_INSTALL` | `false`                                        | `true` installs even when `vendor/` already exists.                                                          |
+| `FIX_PERMS`              | `true`                                         | As root, `true` runs `chown -R www-data:www-data` and `chmod -R g+rwX` on `APP_BASE_DIR` before the install. |
+| `FAIL_ON_COMPOSER_ERROR` | `false`                                        | `true` exits with status 1 when the install fails; `false` logs and continues.                               |
+| `COMPOSER_HOME`          | `/var/www/.composer`                           | Set by the image.                                                                                            |
 
 `FIX_PERMS` acts only when the install runs (not skipped, `composer.json` present, no `vendor/` unless
 `FORCE_COMPOSER_INSTALL=true`), as in v1: it gives `www-data` write access for Composer and leaves the application alone
@@ -184,9 +209,10 @@ php "${APP_BASE_DIR}/yii" cache/flush-all --interactive=0
   are followed: `/etc/entrypoint.d` may link to another directory and a hook to its file. Each name is resolved once,
   and the file it resolves to is what is checked and run, so a link changed afterwards cannot redirect it.
 - **When.** After the image's own startup steps (application directories, Apache configuration, service wait, Composer,
-  migrations) and before `supervisord` or the command starts. Hooks also run for a one-off command such as
+  migrations) and before `supervisord`, PHP-FPM or the command starts. Hooks also run for a one-off command such as
   `docker run IMAGE php -v` or `./yii migrate`, as those steps do; the command is passed to each hook as its arguments
-  (none when the stack starts), so a hook can skip work for one-off commands.
+  (none when the stack of the `apache` or `fpm` flavor starts), so a hook can skip work for one-off commands. In the
+  `cli` flavor there is always a command, `php -a` when none is given.
 - **How.** Each hook is executed, not sourced: `bash <hook> [command...]` in its own process, with the exported
   container environment (including `APP_BASE_DIR` and `APP_PUBLIC_DIR`) and the container's working directory. It cannot
   change the entrypoint or set variables for Apache and PHP-FPM; use `ENV` in the derived image or the container
@@ -205,6 +231,8 @@ php "${APP_BASE_DIR}/yii" cache/flush-all --interactive=0
   runs with the rights the container user has anyway.
 
 ## Apache and HTTPS
+
+These variables configure Apache, in the `apache` flavor only.
 
 | Variable                       | Default               | Description                                                                                                             |
 | ------------------------------ | --------------------- | ----------------------------------------------------------------------------------------------------------------------- |
@@ -270,9 +298,9 @@ Each variable maps to the [MPM directive](https://httpd.apache.org/docs/2.4/mod/
 
 ## Health endpoints
 
-The health script is part of the image and runs through Apache and PHP-FPM. Application rewrite rules and `.htaccess`
-files do not apply to it, nothing is written to the application directory, and served health requests are not written to
-the access log.
+These endpoints are served by Apache, in the `apache` flavor only. The health script is part of the image and runs
+through Apache and PHP-FPM. Application rewrite rules and `.htaccess` files do not apply to it, nothing is written to
+the application directory, and served health requests are not written to the access log.
 
 | Variable                 | Default    | Description                                                                  |
 | ------------------------ | ---------- | ---------------------------------------------------------------------------- |
@@ -298,10 +326,31 @@ Docker reports the container healthy about a second after it answers. The start 
 newer; older engines ignore it and probe first after 30 seconds. A Compose `healthcheck:` entry overrides these values
 one by one and keeps the probe when it sets no `test`.
 
+## PHP-FPM health check
+
+The `fpm` flavor has no HTTP endpoint of its own. Its `healthcheck` command, which the Docker `HEALTHCHECK` runs with
+the timing above, asks PHP-FPM for its ping page over FastCGI on `127.0.0.1:9000`, as the web server in front of it
+talks to it, and fails unless a worker answers `pong` within three seconds: PHP-FPM accepts connections and a worker is
+free to serve a request. It is a small PHP script run without `php.ini`, so it needs no extra package and neither the
+variant's settings nor the application affect it.
+
+| Variable            | Default     | Description                                                                                         |
+| ------------------- | ----------- | --------------------------------------------------------------------------------------------------- |
+| `PHP_FPM_PING_PATH` | `/fpm-ping` | Ping page the health check asks for; it must be an absolute path of the characters PHP-FPM accepts. |
+
+The entrypoint stops with a remedy when `PHP_FPM_PING_PATH` is empty or not such a path, because the health check
+depends on it, and restores the default when the variable is removed from the container environment. The `cli` flavor
+has no `HEALTHCHECK`: a command has nothing to probe.
+
 ## Stopping
 
-`docker stop`, `docker compose stop` and `docker compose down` send `SIGTERM`, the image's `STOPSIGNAL`, to
-`supervisord`, the container's main process. `supervisord` stops the programs one after the other:
+`docker stop`, `docker compose stop` and `docker compose down` send the image's `STOPSIGNAL` to the container's main
+process, which differs by flavor.
+
+### `apache`
+
+The stop signal is `SIGTERM`, to `supervisord`, the container's main process. `supervisord` stops the programs one after
+the other:
 
 1. Apache with `SIGWINCH`, a graceful stop: it stops accepting connections and lets the requests in flight finish for up
    to `APACHE_GRACEFUL_SHUTDOWN_TIMEOUT` seconds (default `4`). `supervisord` kills Apache when that time is up, within
@@ -326,6 +375,37 @@ one-second limit applies only once Apache has exited.
 
 A command given to `docker run` runs as the main process instead of `supervisord` and receives `SIGTERM` itself.
 
+### `fpm`
+
+The stop signal is `SIGQUIT`, to PHP-FPM, the container's main process: a graceful stop. Idle workers exit at once; a
+worker running a request finishes it, for up to `PHP_FPM_PROCESS_CONTROL_TIMEOUT` seconds (default `5`), after which
+PHP-FPM terminates it. The container then exits with status 0, in every user mode. Without requests in flight a stop
+takes well under a second; in the worst case, a request that does not end, five to six seconds, inside the 10-second
+grace period of `docker stop` and Compose.
+
+| Variable                          | Default | Description                                                                     |
+| --------------------------------- | ------- | ------------------------------------------------------------------------------- |
+| `PHP_FPM_PROCESS_CONTROL_TIMEOUT` | `5`     | Seconds a request in flight gets on a stop (PHP-FPM `process_control_timeout`). |
+
+To give requests more time, raise it together with the grace period of the runtime, keeping the grace period at least
+three seconds longer, for example `PHP_FPM_PROCESS_CONTROL_TIMEOUT=25` with Compose `stop_grace_period: 30s`. The
+entrypoint stops with a remedy when the value is not a number of seconds and restores the default when it is removed
+from the container environment.
+
+The web server in front of PHP-FPM stops on its own. `docker compose down` stops it first when it `depends_on` the
+PHP-FPM service, so nginx, which also stops gracefully on `SIGQUIT`, lets its requests finish while PHP-FPM still serves
+them. A command given to `docker run` runs as the main process instead of PHP-FPM and receives `SIGQUIT` itself.
+
+### `cli`
+
+The stop signal is `SIGTERM`. The command runs as a child of `tini`, the container's main process, which passes the
+signal on to the command, reaps the processes the command leaves behind and exits with the command's status: `143` (128
+plus the signal number) when the signal ended the command. A PHP command that installs no signal handler ends at once;
+one that handles `SIGTERM`, such as yii2-queue's `queue/listen` with the `pcntl` extension that every variant loads,
+finishes its current job and exits with its own status. Run as the main process without `tini`, a PHP command without a
+handler would ignore `SIGTERM` until the runtime kills it at the end of its grace period. Give a worker whose jobs may
+last longer than the grace period a longer one (`docker stop --time`, Compose `stop_grace_period`).
+
 ## PHP-FPM status
 
 | Variable              | Default       | Description                                                       |
@@ -334,9 +414,9 @@ A command given to `docker run` runs as the main process instead of `supervisord
 | `PHP_FPM_STATUS_PATH` | `/fpm-status` | Status page path. Append `?full` for the per-process status.      |
 | `PHP_FPM_PING_PATH`   | `/fpm-ping`   | Ping path; answers `pong`.                                        |
 
-Explicitly empty FPM values are passed through unchanged; they do not select the defaults. An empty status path disables
-FPM's status page. Keep the ping path non-empty because an empty value can prevent FPM workers from starting. To disable
-the Apache status and ping routes, set `ENABLE_FPM_STATUS=false`.
+In the `apache` flavor, explicitly empty FPM values are passed through unchanged; they do not select the defaults. An
+empty status path disables FPM's status page. Keep the ping path non-empty because an empty value can prevent FPM
+workers from starting. To disable the Apache status and ping routes, set `ENABLE_FPM_STATUS=false`.
 
 Query them from inside the container:
 
@@ -344,9 +424,15 @@ Query them from inside the container:
 docker exec app curl -s 'http://127.0.0.1/fpm-status?full'
 ```
 
+In the `fpm` flavor, PHP-FPM answers both pages to every FastCGI client, so the web server in front of it decides who
+reaches them; the [nginx configuration](../README.md#php-fpm-behind-nginx) of the README passes the entry script only
+and routes neither. The status page exists only with `ENABLE_FPM_STATUS=true` (otherwise the entrypoint empties
+`PHP_FPM_STATUS_PATH`); the ping page always exists, because the [health check](#php-fpm-health-check) asks for it.
+
 ## PHP
 
-These values are applied to web requests through the PHP-FPM pool. The CLI uses the variant `php.ini` settings.
+These values are applied to web requests through the PHP-FPM pool, in the `apache` and `fpm` flavors. The CLI, and so
+the `cli` flavor, uses the variant `php.ini` settings; the `cli` image does not set these variables.
 `PHP_DISABLE_FUNCTIONS` is passed to the PHP-FPM master on its command line instead, so it also applies to any pool you
 add. A pool can disable more functions with `php_admin_value[disable_functions]` but cannot re-enable the ones in the
 variable; change the variable instead (empty disables nothing). When the variable is removed from the container
@@ -377,25 +463,30 @@ host), the entrypoint applies the default list.
 
 ## PHP-FPM pool
 
-| Variable                  | Default           |
-| ------------------------- | ----------------- |
-| `PHP_FPM_ACCESS_LOG`      | `/proc/self/fd/1` |
-| `PHP_FPM_CATCH_OUTPUT`    | `yes`             |
-| `PHP_FPM_IDLE_TIMEOUT`    | `10s`             |
-| `PHP_FPM_LOG_LEVEL`       | `warning`         |
-| `PHP_FPM_MAX_CHILDREN`    | `50`              |
-| `PHP_FPM_MAX_REQUESTS`    | `500`             |
-| `PHP_FPM_MAX_SPARE`       | `35`              |
-| `PHP_FPM_MIN_SPARE`       | `5`               |
-| `PHP_FPM_PM`              | `dynamic`         |
-| `PHP_FPM_REQUEST_TIMEOUT` | `30`              |
-| `PHP_FPM_RLIMIT_FILES`    | `131072`          |
-| `PHP_FPM_SLOWLOG_TIMEOUT` | `5s`              |
-| `PHP_FPM_START_SERVERS`   | `5`               |
+| Variable                  | Default                                      |
+| ------------------------- | -------------------------------------------- |
+| `PHP_FPM_ACCESS_LOG`      | `/proc/self/fd/1`, `/proc/self/fd/2` (`fpm`) |
+| `PHP_FPM_CATCH_OUTPUT`    | `yes`                                        |
+| `PHP_FPM_IDLE_TIMEOUT`    | `10s`                                        |
+| `PHP_FPM_LOG_LEVEL`       | `warning`                                    |
+| `PHP_FPM_MAX_CHILDREN`    | `50`                                         |
+| `PHP_FPM_MAX_REQUESTS`    | `500`                                        |
+| `PHP_FPM_MAX_SPARE`       | `35`                                         |
+| `PHP_FPM_MIN_SPARE`       | `5`                                          |
+| `PHP_FPM_PM`              | `dynamic`                                    |
+| `PHP_FPM_REQUEST_TIMEOUT` | `30`                                         |
+| `PHP_FPM_RLIMIT_FILES`    | `131072`                                     |
+| `PHP_FPM_SLOWLOG_TIMEOUT` | `5s`                                         |
+| `PHP_FPM_START_SERVERS`   | `5`                                          |
 
 Each variable maps to the [pool directive](https://www.php.net/manual/en/install.fpm.configuration.php) of the same role
-(`pm`, `pm.max_children`, `request_terminate_timeout`, `rlimit_files` and so on). The pool keeps the container
-environment (`clear_env = no`), so PHP code reads every variable passed to the container.
+(`pm`, `pm.max_children`, `request_terminate_timeout`, `rlimit_files` and so on). The `apache` and `fpm` flavors share
+the pool and its defaults; the `fpm` flavor listens on TCP port 9000 instead of the socket of the `apache` flavor and
+adds `PHP_FPM_PROCESS_CONTROL_TIMEOUT` (see [Stopping](#stopping)). PHP-FPM points its own standard output to
+`/dev/null`, so in the `fpm` flavor, where it is the main process, its request log goes to standard error, as in the
+official image, and leaves out the health check's requests for `PHP_FPM_PING_PATH`. The pool keeps the container
+environment (`clear_env = no`), so PHP code reads every variable passed to the container, `YII_ENV` and `YII_DEBUG`
+included.
 
 ## Xdebug
 

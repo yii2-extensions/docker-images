@@ -6,8 +6,9 @@
 # with --user, or root as an explicit opt-in (--user root), where Apache and
 # PHP-FPM drop their workers to www-data. Runtime state (pid files, sockets,
 # the Apache runtime environment, generated certificates, PHP sessions and
-# temporary files) lives under YII2_RUN_DIR and is created at every start for
-# the running user, so a tmpfs mounted on /run or /run/yii2 works in every mode.
+# temporary files, the subdirectories YII2_RUN_SUBDIRS of the flavor) lives
+# under YII2_RUN_DIR and is created at every start for the running user, so a
+# tmpfs mounted on /run or /run/yii2 works in every mode.
 #==============================================================================
 
 readonly YII2_RUN_DIR=/run/yii2
@@ -81,13 +82,17 @@ runtime_unwritable() {
     exit 1
 }
 
-# Creates the runtime directory tree for the running user.
+# Creates the runtime directory tree of the flavor (YII2_RUN_SUBDIRS) for the running user; nothing when it has none.
 #
 # Root removes and recreates every directory it uses, owned by root and not writable by www-data, so nothing that root
 # sources, executes, loads or writes by path can be prepared or replaced by www-data; only the PHP session and temporary
 # directories, used by the www-data workers, belong to www-data. Any other user owns the whole tree.
 runtime_prepare() {
     local dir
+
+    if [[ ${#YII2_RUN_SUBDIRS[@]} -eq 0 ]]; then
+        return 0
+    fi
 
     if [[ ! -d "$YII2_RUN_DIR" ]] && ! mkdir -p "$YII2_RUN_DIR" 2>/dev/null; then
         runtime_unwritable "cannot create it"
@@ -96,21 +101,24 @@ runtime_prepare() {
     if is_root; then
         chown root:root "$YII2_RUN_DIR"
         chmod 0755 "$YII2_RUN_DIR"
-        for dir in apache php supervisor ssl sessions tmp; do
+        for dir in "${YII2_RUN_SUBDIRS[@]}"; do
             if [[ -L "${YII2_RUN_DIR}/${dir}" ]]; then
                 rm -f -- "${YII2_RUN_DIR:?}/${dir}"
             fi
         done
-        rm -rf -- "${YII2_RUN_DIR:?}/apache" "${YII2_RUN_DIR:?}/php" "${YII2_RUN_DIR:?}/supervisor" "${YII2_RUN_DIR:?}/ssl"
-        install -d -m 0755 -o root -g root "${YII2_RUN_DIR}/apache" "${YII2_RUN_DIR}/apache/socks" \
-            "${YII2_RUN_DIR}/php" "${YII2_RUN_DIR}/supervisor"
-        install -d -m 0700 -o root -g root "${YII2_RUN_DIR}/ssl"
+        if [[ "$YII2_FLAVOR" == apache ]]; then
+            rm -rf -- "${YII2_RUN_DIR:?}/apache" "${YII2_RUN_DIR:?}/php" "${YII2_RUN_DIR:?}/supervisor" \
+                "${YII2_RUN_DIR:?}/ssl"
+            install -d -m 0755 -o root -g root "${YII2_RUN_DIR}/apache" "${YII2_RUN_DIR}/apache/socks" \
+                "${YII2_RUN_DIR}/php" "${YII2_RUN_DIR}/supervisor"
+            install -d -m 0700 -o root -g root "${YII2_RUN_DIR}/ssl"
+        fi
         install -d -m 0700 -o www-data -g www-data "${YII2_RUN_DIR}/sessions" "${YII2_RUN_DIR}/tmp"
         export YII2_FPM_LISTEN_OWNER=www-data
         return 0
     fi
 
-    for dir in apache php supervisor ssl sessions tmp; do
+    for dir in "${YII2_RUN_SUBDIRS[@]}"; do
         if [[ ! -d "${YII2_RUN_DIR}/${dir}" ]] && ! mkdir -m 0700 "${YII2_RUN_DIR}/${dir}" 2>/dev/null; then
             runtime_unwritable "cannot create ${YII2_RUN_DIR}/${dir}"
         fi
@@ -118,9 +126,11 @@ runtime_prepare() {
             runtime_unwritable "${YII2_RUN_DIR}/${dir} belongs to another user"
         fi
     done
-    chmod 0755 "${YII2_RUN_DIR}/apache" "${YII2_RUN_DIR}/php" "${YII2_RUN_DIR}/supervisor"
-    # apache2ctl would create this directory itself and chown it to www-data, which only root can do
-    mkdir -p "${YII2_RUN_DIR}/apache/socks"
-    rm -f -- "${YII2_RUN_DIR}/ssl/cert.pem" "${YII2_RUN_DIR}/ssl/key.pem"
+    if [[ "$YII2_FLAVOR" == apache ]]; then
+        chmod 0755 "${YII2_RUN_DIR}/apache" "${YII2_RUN_DIR}/php" "${YII2_RUN_DIR}/supervisor"
+        # apache2ctl would create this directory itself and chown it to www-data, which only root can do
+        mkdir -p "${YII2_RUN_DIR}/apache/socks"
+        rm -f -- "${YII2_RUN_DIR}/ssl/cert.pem" "${YII2_RUN_DIR}/ssl/key.pem"
+    fi
     export YII2_FPM_LISTEN_OWNER=""
 }
