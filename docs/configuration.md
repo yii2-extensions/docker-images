@@ -419,7 +419,7 @@ In the `apache` flavor, explicitly empty FPM values are passed through unchanged
 empty status path disables FPM's status page. Keep the ping path non-empty because an empty value can prevent FPM
 workers from starting. To disable the Apache status and ping routes, set `ENABLE_FPM_STATUS=false`.
 
-Query them from inside the container:
+In the `apache` flavor, query them from inside the container, where Apache answers HTTP on loopback:
 
 ```bash
 docker exec app curl -s 'http://127.0.0.1/fpm-status?full'
@@ -431,6 +431,30 @@ web server decides whether HTTP clients reach the pages; the [nginx configuratio
 the README passes the entry script only and routes neither. The status page exists only with `ENABLE_FPM_STATUS=true`
 (otherwise the entrypoint empties `PHP_FPM_STATUS_PATH`); the ping page always exists, whatever `ENABLE_FPM_STATUS`
 says, because the [health check](#php-fpm-health-check) asks for it.
+
+The `fpm` image answers FastCGI only, so the `curl` command above does not reach it. Its own health check asks for the
+ping page and exits with 0 when a worker answers `pong`: `docker compose exec app healthcheck`. To read the status page,
+route both pages in the web server to trusted clients only, for example to loopback in the nginx container of the
+README, by adding this block to its `server`:
+
+```nginx
+# PHP-FPM's status and ping pages, for requests from inside this container only
+location ~ ^/(fpm-status|fpm-ping)$ {
+    allow 127.0.0.1;
+    deny all;
+    include fastcgi_params;
+    fastcgi_param SCRIPT_FILENAME $fastcgi_script_name;
+    fastcgi_pass app:9000;
+}
+```
+
+and query them from that container:
+
+```bash
+docker compose exec web curl -s 'http://127.0.0.1:8080/fpm-status?full'
+```
+
+Change the two paths of the `location` when you change `PHP_FPM_STATUS_PATH` or `PHP_FPM_PING_PATH`.
 
 ## PHP
 
