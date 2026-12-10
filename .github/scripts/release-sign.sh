@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
-# Signs the published manifest lists by digest with cosign keyless signing, then verifies every signature against the
-# certificate identity that README.md documents for users.
+# Signs the manifest lists that bake-merge.sh pushed by digest, with cosign keyless signing, then verifies every
+# signature against the certificate identity of release-policy.sh, which README.md documents for users. No tag points
+# to these lists yet: release-tag.sh moves the tags once the signatures verify.
 #
 # Usage: .github/scripts/release-sign.sh
 #
@@ -8,15 +9,13 @@
 # needs `id-token: write`); it names the workflow file and ref, for example
 # `https://github.com/<owner>/<repository>/.github/workflows/release.yml@refs/tags/v2.6.0`. The signature is recorded
 # in Sigstore's public transparency log and stored in the registry as an artifact referring to the signed digest, so
-# the job also needs push access to the registry. Signing a digest the release has already signed adds a signature.
+# the job also needs push access to the registry. Signing a digest again (a re-run) adds a signature.
 #
 # Environment:
-#   PUBLISHED          Space-separated `IMAGE@sha256:...` references to sign (the `published` output of bake-merge.sh).
+#   PUBLISHED          JSON handoff of bake-merge.sh (`published` output): the manifest lists to sign.
 #   GITHUB_REPOSITORY  `<owner>/<repository>`, part of the expected certificate identity (GitHub context).
 #   COSIGN             cosign executable, default `cosign`.
 set -euo pipefail
-
-readonly OIDC_ISSUER='https://token.actions.githubusercontent.com'
 
 cosign_bin="${COSIGN:-cosign}"
 
@@ -25,25 +24,21 @@ die() {
     exit 1
 }
 
+# shellcheck source=.github/scripts/release-policy.sh
+source "$(dirname "${BASH_SOURCE[0]}")/release-policy.sh"
+
 : "${PUBLISHED:?PUBLISHED is required}" "${GITHUB_REPOSITORY:?GITHUB_REPOSITORY is required}"
 
-read -r -a listed <<<"$PUBLISHED"
-[[ ${#listed[@]} -gt 0 ]] || die "Nothing to sign: PUBLISHED is empty."
-mapfile -t references < <(printf '%s\n' "${listed[@]}" | sort -u)
-for reference in "${references[@]}"; do
-    [[ "$reference" =~ ^[a-z0-9][a-z0-9._/:-]*@sha256:[0-9a-f]{64}$ ]] || die "Not a digest reference: '${reference}'."
-done
-
-# The release workflow of this repository, run on `main` (weekly and manual rebuilds) or on a release tag.
-repository_pattern="${GITHUB_REPOSITORY//./\\.}"
-identity="^https://github\\.com/${repository_pattern}/\\.github/workflows/release\\.yml@refs/(heads/main|tags/v[0-9]+\\.[0-9]+\\.[0-9]+)$"
+lists="$(release_published "$PUBLISHED")" || die "Invalid PUBLISHED handoff; nothing was signed."
+mapfile -t references < <(cut -d ' ' -f 1 <<<"$lists" | sort -u)
+identity="$(release_identity "$GITHUB_REPOSITORY")"
 
 printf 'Signing %d manifest list(s).\n' "${#references[@]}"
 "$cosign_bin" sign --yes "${references[@]}" || die "cosign sign failed."
 
-summary="## Signed manifest lists"$'\n\n'"Certificate identity \`${identity}\`, issuer \`${OIDC_ISSUER}\`."$'\n\n'
+summary="## Signed manifest lists"$'\n\n'"Certificate identity \`${identity}\`, issuer \`${RELEASE_OIDC_ISSUER}\`."$'\n\n'
 for reference in "${references[@]}"; do
-    "$cosign_bin" verify --certificate-identity-regexp "$identity" --certificate-oidc-issuer "$OIDC_ISSUER" \
+    "$cosign_bin" verify --certificate-identity-regexp "$identity" --certificate-oidc-issuer "$RELEASE_OIDC_ISSUER" \
         "$reference" >/dev/null || die "${reference}: the signature does not verify with the documented identity."
     printf 'signed %s\n' "$reference"
     summary+="- \`${reference}\`"$'\n'

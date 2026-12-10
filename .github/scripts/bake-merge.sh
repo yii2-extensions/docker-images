@@ -1,6 +1,8 @@
 #!/usr/bin/env bash
-# Publishes multi-platform manifest lists from per-platform digests, tagging them with the tags of the `image-*` bake
-# targets. Experimental PHP versions (PHP_BASE_TAG != PHP_VERSION) are never published.
+# Pushes multi-platform manifest lists from per-platform digests, by digest only, and hands them over with the tags of
+# the `image-*` bake targets: the release workflow signs every list, then release-tag.sh moves the tags to the signed
+# lists, so no tag ever points to an unsigned list. Experimental PHP versions (PHP_BASE_TAG != PHP_VERSION) are never
+# published.
 #
 # Each per-platform digest is an image index pushed by `bake-build.sh digest`: one platform image and the attestation
 # manifest (SBOM and SLSA provenance) that BuildKit attached to it. `imagetools create` copies the entries of those
@@ -9,7 +11,7 @@
 # Only tested digests are published: every digest of a target must be among those that passed the contract tests
 # (BAKE_TESTED_DIR, written by `bake-test.sh digest`), every tested index must hold one image of an expected platform
 # with an SBOM and a provenance attestation of that image, and the manifest list must consist of exactly the entries of
-# the tested indexes, checked on the planned list before it is pushed and on the published list after.
+# the tested indexes, checked on the planned list before it is pushed and on the list read back by digest after.
 #
 # Usage: .github/scripts/bake-merge.sh
 #
@@ -17,12 +19,12 @@
 #   BAKE_DIGESTS_DIR  Directory with the bake metadata files written by `bake-build.sh digest`, one per platform.
 #   BAKE_TESTED_DIR   Directory with the tested-digest files written by `bake-test.sh digest`, one per platform.
 #   BAKE_PLATFORMS    Space-separated platforms every stable target must have (for example `linux/amd64 linux/arm64`).
-#   BAKE_ROLLING      `false` publishes only the frozen tags (those that exist only because VERSION is set).
+#   BAKE_ROLLING      `false` hands over only the frozen tags (those that exist only because VERSION is set).
 #   BAKE_DRY_RUN      `true` prints the manifest lists without pushing them.
 #   IMAGE, VERSION are read by docker-bake.hcl itself.
 #
-# Outputs (GITHUB_OUTPUT): `published`, the space-separated `IMAGE@digest` references of the published manifest lists,
-# which the release workflow signs.
+# Outputs (GITHUB_OUTPUT): `published`, a JSON array with one `{target, image, digest, tags}` object per manifest list
+# pushed, written only when every list was pushed and read back (release-sign.sh and release-tag.sh read it).
 set -euo pipefail
 
 readonly SBOM_PREDICATE='https://spdx.dev/Document'
@@ -190,9 +192,9 @@ while IFS=$'\t' read -r target tags; do
     entry_lines+=("$(entries "${indexes[@]}")")
 done <<<"$plan"
 
-# Second pass: publish.
-summary="## Published images"$'\n\n'"| Target | Tags | Manifest list | Platform images |"$'\n'"| --- | --- | --- | --- |"$'\n'
-published=()
+# Second pass: push every manifest list by digest only; no tag moves here.
+summary="## Manifest lists pushed by digest"$'\n\n'"| Target | Manifest list | Tags to move after signing | Platform images |"$'\n'"| --- | --- | --- | --- |"$'\n'
+handoff='[]'
 
 for i in "${!targets[@]}"; do
     read -r -a tag_list <<<"${tag_lines[$i]}"
@@ -200,53 +202,53 @@ for i in "${!targets[@]}"; do
     read -r -a images <<<"${image_lines[$i]}"
     expected="${entry_lines[$i]}"
 
-    args=(buildx imagetools create)
-    for tag in "${tag_list[@]}"; do
-        args+=(--tag "$tag")
-    done
+    sources=()
     for digest in "${digests[@]}"; do
-        args+=("${IMAGE}@${digest}")
+        sources+=("${IMAGE}@${digest}")
     done
 
     printf '%s -> %s\n' "${targets[$i]}" "${tag_list[*]}"
 
     # The manifest list as it would be pushed must hold exactly the entries of the tested indexes, attestations
-    # included: an image or an attestation that was not tested is refused.
-    planned="$("$docker_bin" "${args[@]}" --dry-run)" || die "${targets[$i]}: cannot plan the manifest list."
+    # included: an image or an attestation that was not tested is refused. Its content does not depend on the tag.
+    planned="$("$docker_bin" buildx imagetools create --dry-run --tag "${tag_list[0]}" "${sources[@]}")" ||
+        die "${targets[$i]}: cannot plan the manifest list."
     listed="$(entries "$planned")"
     if [[ "$listed" != "$expected" ]]; then
         die "${targets[$i]}: planned manifest list holds '$(entry_digests "$listed")', the tested indexes hold '$(entry_digests "$expected")' (equal digests mean changed platforms or annotations)."
     fi
+    # The dry run prints the bytes it would push, followed by a newline.
+    list_digest="sha256:$(printf '%s' "$planned" | sha256sum | cut -d ' ' -f 1)"
 
     if [[ "$dry_run" == true ]]; then
         printf '%s\n' "$planned"
-        summary+="| \`${targets[$i]}\` | $(printf "\`%s\` " "${tag_list[@]}")| dry run | $(printf "\`%s\` " "${images[@]}")|"$'\n'
+        printf 'planned %s@%s\n' "$IMAGE" "$list_digest"
+        summary+="| \`${targets[$i]}\` | dry run \`${list_digest}\` | $(printf "\`%s\` " "${tag_list[@]}")| $(printf "\`%s\` " "${images[@]}")|"$'\n'
         continue
     fi
 
-    "$docker_bin" "${args[@]}"
+    # A reference by digest pushes the list without creating or moving a tag.
+    "$docker_bin" buildx imagetools create --tag "${IMAGE}@${list_digest}" "${sources[@]}" ||
+        die "${targets[$i]}: cannot push the manifest list ${IMAGE}@${list_digest}."
 
-    # Read the list back by digest, so the content checked is the content of the digest that is published and signed.
-    list_digest="$("$docker_bin" buildx imagetools inspect --format '{{.Manifest.Digest}}' "${tag_list[0]}")" ||
-        die "${tag_list[0]}: cannot read the published manifest list."
-    [[ "$list_digest" =~ ^sha256:[0-9a-f]{64}$ ]] || die "${tag_list[0]}: invalid published digest '${list_digest}'."
-    published_list="$(raw_manifest "$list_digest")" || die "${tag_list[0]}: cannot read ${IMAGE}@${list_digest}."
+    # Read the list back by that digest: the content checked is the content that is signed and later tagged.
+    published_list="$(raw_manifest "$list_digest")" || die "${targets[$i]}: cannot read ${IMAGE}@${list_digest}."
     if [[ "$(jq -cS . <<<"$published_list")" != "$(jq -cS . <<<"$planned")" ]]; then
-        die "${tag_list[0]}: published manifest list ${list_digest} differs from the planned one."
+        die "${targets[$i]}: manifest list ${IMAGE}@${list_digest} differs from the planned one."
     fi
-    for tag in "${tag_list[@]:1}"; do
-        tag_digest="$("$docker_bin" buildx imagetools inspect --format '{{.Manifest.Digest}}' "$tag")" ||
-            die "${tag}: cannot read the published manifest list."
-        [[ "$tag_digest" == "$list_digest" ]] || die "${tag}: points to '${tag_digest}', expected ${list_digest}."
-    done
 
-    published+=("${IMAGE}@${list_digest}")
-    printf 'published %s@%s\n' "$IMAGE" "$list_digest"
-    summary+="| \`${targets[$i]}\` | $(printf "\`%s\` " "${tag_list[@]}")| \`${list_digest}\` | $(printf "\`%s\` " "${images[@]}")|"$'\n'
+    handoff="$(jq -c --arg target "${targets[$i]}" --arg image "$IMAGE" --arg digest "$list_digest" \
+        --arg tags "${tag_lines[$i]}" '. + [{target: $target, image: $image, digest: $digest, tags: ($tags | split(" "))}]' \
+        <<<"$handoff")"
+    printf 'pushed %s@%s\n' "$IMAGE" "$list_digest"
+    summary+="| \`${targets[$i]}\` | \`${list_digest}\` | $(printf "\`%s\` " "${tag_list[@]}")| $(printf "\`%s\` " "${images[@]}")|"$'\n'
 done
 
-if [[ "$dry_run" != true && -n "${GITHUB_OUTPUT:-}" ]]; then
-    printf 'published=%s\n' "${published[*]}" >>"$GITHUB_OUTPUT"
+if [[ "$dry_run" != true ]]; then
+    printf 'published=%s\n' "$handoff"
+    if [[ -n "${GITHUB_OUTPUT:-}" ]]; then
+        printf 'published=%s\n' "$handoff" >>"$GITHUB_OUTPUT"
+    fi
 fi
 
 if [[ -n "${GITHUB_STEP_SUMMARY:-}" ]]; then
