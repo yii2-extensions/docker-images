@@ -109,6 +109,25 @@ variant_extensions() {
     run -127 run_in_image gs --version
 }
 
+@test "reports the errors of PHP_ERROR_REPORTING in web requests, every level but deprecations by default" {
+    only_for_flavors apache fpm
+    start_app
+
+    assert_json "$(http_get /site/index)" '.ini.error_reporting == (.constants.E_ALL - .constants.E_DEPRECATED)'
+}
+
+@test "applies a custom PHP_ERROR_REPORTING to web requests, and refuses a value that is not an error level" {
+    only_for_flavors apache fpm
+    start_app PHP_ERROR_REPORTING='E_ERROR | E_WARNING'
+
+    assert_json "$(http_get /site/index)" '.ini.error_reporting == (.constants.E_ERROR + .constants.E_WARNING)'
+
+    run -1 run_app PHP_ERROR_REPORTING='system("id")' -- true
+
+    assert_contains "$output" "PHP_ERROR_REPORTING is not an error level"
+    assert_contains "$output" "Remedy:"
+}
+
 @test "applies PHP_MEMORY_LIMIT to web requests" {
     only_for_flavors apache fpm
 

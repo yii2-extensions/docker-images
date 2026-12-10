@@ -30,11 +30,18 @@ echo json_encode(
         'https' => ($_SERVER['HTTPS'] ?? '') === 'on',
         'uid' => posix_geteuid(),
         'exec_available' => function_exists('exec'),
+        'constants' => [
+            'E_ALL' => E_ALL,
+            'E_DEPRECATED' => E_DEPRECATED,
+            'E_ERROR' => E_ERROR,
+            'E_WARNING' => E_WARNING,
+        ],
         'env' => [
             'YII_DEBUG' => getenv('YII_DEBUG'),
             'YII_ENV' => getenv('YII_ENV'),
         ],
         'ini' => [
+            'error_reporting' => error_reporting(),
             'memory_limit' => ini_get('memory_limit'),
             'opcache.jit' => ini_get('opcache.jit'),
             'opcache.revalidate_freq' => ini_get('opcache.revalidate_freq'),

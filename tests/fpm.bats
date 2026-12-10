@@ -160,8 +160,6 @@ fastcgi_get() {
 }
 
 @test "writes the PHP errors of web requests to standard error" {
-    known_failure "PHP_ERROR_REPORTING reaches the pool as the text 'E_ALL & ~E_DEPRECATED', which PHP-FPM reads as 0, so web requests report no error (the apache flavor too)"
-
     start_app
     http_get '/site/index?warn=marker-1' >/dev/null
 
