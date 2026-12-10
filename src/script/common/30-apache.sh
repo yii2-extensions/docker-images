@@ -27,7 +27,8 @@ apache_configure() {
     local ssl_chain_file="${SSL_CHAIN_FILE:-}"
     local ssl_auto_generate="${SSL_AUTO_GENERATE:-true}"
     local http_port https_port health_path status_path ping_path
-    local document_root="${APACHE_DOCUMENT_ROOT-/var/www/app/web}"
+    local document_root
+    document_root="$(app_document_root)"
 
     # Equivalent directory spellings must produce the same public-subtree exception. Keep the filesystem root.
     while [[ "$document_root" == */ && "$document_root" != / ]]; do
@@ -109,6 +110,7 @@ apache_configure() {
         apache_env_line PHP_FPM_PING_PATH_REGEX "$(apache_regex_literal "$ping_path")"
         apache_env_line APACHE_DOCUMENT_ROOT "$document_root"
         apache_env_line APACHE_DOCUMENT_ROOT_REGEX "$(apache_regex_literal "$document_root")"
+        apache_env_line APP_BASE_DIR_REGEX "$(apache_regex_literal "$APP_BASE_DIR")"
         apache_env_line SSL_CERT_FILE "$SSL_ACTIVE_CERT_FILE"
         apache_env_line SSL_KEY_FILE "$SSL_ACTIVE_KEY_FILE"
         apache_env_line SSL_CHAIN_FILE "$ssl_chain_file"
@@ -193,18 +195,18 @@ apache_env_line() {
     printf "export %s='%s'\n" "$1" "$value"
 }
 
-# Succeeds when root may load the file as configuration: the file and every directory above it belong to root and are
-# not writable by group or others (a sticky directory such as /tmp does not qualify either).
-path_trusted_by_root() {
-    local path
-    path="$(realpath -e -- "$1" 2>/dev/null)" || return 1
+# Prints how long supervisord waits for Apache's graceful stop before it kills Apache (stopwaitsecs of the apache2
+# program): one second more than APACHE_GRACEFUL_SHUTDOWN_TIMEOUT, so Apache's own timeout applies first. With 0, or a
+# value that is not a number of seconds, Apache waits indefinitely, and so does supervisord, until the container runtime
+# ends the stop.
+apache_stop_wait_seconds() {
+    local timeout="${APACHE_GRACEFUL_SHUTDOWN_TIMEOUT:-0}"
 
-    while :; do
-        [[ "$(stat -c '%u' -- "$path")" == "0" ]] || return 1
-        (($(stat -c '0%a' -- "$path") & 8#022)) && return 1
-        [[ "$path" == "/" ]] && return 0
-        path="$(dirname -- "$path")"
-    done
+    if [[ "$timeout" =~ ^[0-9]{1,5}$ ]] && ((10#$timeout > 0)); then
+        printf '%s' "$((10#$timeout + 1))"
+    else
+        printf '%s' 86400
+    fi
 }
 
 # Uses existing certificates, or generates a self-signed pair in the runtime directory when allowed. Sets

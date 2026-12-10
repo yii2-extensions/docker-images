@@ -42,7 +42,9 @@ the intended runtime user. Avoid `chmod -R 777` and recursive ownership changes 
 PHP sessions default to `/run/yii2/sessions`. Treat runtime state and generated self-signed certificates as ephemeral;
 use mounted certificates and an application-managed session store when persistence is required. For an advanced
 template, set `APACHE_DOCUMENT_ROOT` to its actual `frontend/web` or `backend/web` and prepare its corresponding runtime
-and assets directories; the default paths target a single `web/` entry point. For `v2.0.0`, adapt the
+and assets directories; the default paths target a single `web/` entry point. Images newer than `v2.5.0` also accept
+`APP_PUBLIC_DIR=frontend/web`, which creates that directory's `assets` and `uploads` too; the entrypoint still creates
+only the `runtime` directory at the application root. For `v2.0.0`, adapt the
 [directory override](installation.md#match-the-document-root) to that path as well.
 
 ## Configuration and diagnostics

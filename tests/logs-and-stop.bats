@@ -1,7 +1,7 @@
 #!/usr/bin/env bats
-# Logs on the container's output, and a clean stop.
-# docs/configuration.md "Apache and HTTPS" (APACHE_ACCESS_LOG, JSON access logs) and "Health endpoints"; README.md
-# "Upgrading from v1" (nothing is logged to files inside the container).
+# Logs on the container's output, and a clean, graceful stop.
+# docs/configuration.md "Apache and HTTPS" (APACHE_ACCESS_LOG, JSON access logs), "Health endpoints" and "Stopping";
+# README.md "Upgrading from v1" (nothing is logged to files inside the container) and "Stopping".
 
 load helpers
 
@@ -47,4 +47,24 @@ load helpers
 
     assert_equal 0 "$(docker inspect --format '{{.State.ExitCode}}' "$APP")" "Exit code after docker stop"
     assert_less_than "$took" 10 "Seconds docker stop took"
+}
+
+@test "lets a request in flight finish before it stops, within the grace period, in each privilege mode" {
+    prepare_app
+
+    # The image's own user www-data (no --user), any user id, and root
+    local user
+    for user in "" "${OTHER_UID}:${OTHER_UID}" root; do
+        start_container ${user:+--user "$user"} --volume "${APP_DIR}:/var/www/app:ro,Z" SKIP_COMPOSER_INSTALL=true
+
+        stop_during_request '/slow.php?seconds=3'
+
+        assert_json "$REQUEST_BODY" '.fixture == "ok" and .slept == 3'
+        assert_equal 0 "$STOP_EXIT_CODE" "Exit code after docker stop as ${user:-www-data}"
+        assert_less_than "$STOP_SECONDS" 10 "Seconds docker stop took as ${user:-www-data}"
+    done
+}
+
+@test "declares SIGTERM, on which supervisord stops Apache and PHP-FPM gracefully, as its stop signal" {
+    assert_equal SIGTERM "$(docker image inspect --format '{{.Config.StopSignal}}' "$IMAGE")"
 }

@@ -62,9 +62,13 @@ instead.
 
 With Compose, add `APACHE_DOCUMENT_ROOT: /var/www/app/public` to the service environment. The entrypoint's generic
 `web/assets` setup does not prepare every custom document root; ensure the application's own public assets path is
-writable. Advanced templates similarly need the correct `frontend/web` or `backend/web` and their own runtime paths. See
-the [Yii installation guide](https://yii2-framework.github.io/docs/guide/start-installation/) for application creation;
-keep that separate from pulling a runtime image.
+writable. Advanced templates similarly need the correct `frontend/web` or `backend/web` and their own runtime paths.
+
+Images newer than `v2.5.0` accept `APP_PUBLIC_DIR=public` instead of `APACHE_DOCUMENT_ROOT`: it sets the document root
+and the entrypoint also creates `public/assets` and `public/uploads`. `APP_BASE_DIR` moves the whole application, for
+example to `/app`; see the [application directory](configuration.md#application-directory). See the
+[Yii installation guide](https://yii2-framework.github.io/docs/guide/start-installation/) for application creation; keep
+that separate from pulling a runtime image.
 
 ## Start the application
 

@@ -197,6 +197,10 @@ ENV PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin \
 # Environment variables (declared before the configuration layers, apache2ctl configtest reads them)
 ENV BUILD_TYPE=${BUILD_TYPE} \
     SERVICE_TYPE=apache-fpm \
+    # Application directory and its public directory, relative to it; the entrypoint derives the document root from them
+    APP_BASE_DIR=/var/www/app \
+    APP_BASE_DIR_REGEX=/var/www/app \
+    APP_PUBLIC_DIR=web \
     # Apache Configuration
     APACHE_DOCUMENT_ROOT=/var/www/app/web \
     APACHE_DOCUMENT_ROOT_REGEX=/var/www/app/web \
@@ -205,7 +209,8 @@ ENV BUILD_TYPE=${BUILD_TYPE} \
     APACHE_ERROR_LOG_FILE=/proc/self/fd/2 \
     # Apache MPM Event Configuration
     APACHE_ASYNC_REQUEST_WORKER_FACTOR=2 \
-    APACHE_GRACEFUL_SHUTDOWN_TIMEOUT=10 \
+    # Seconds a stopping container gives the requests in flight; the whole stop fits Docker's 10-second grace period
+    APACHE_GRACEFUL_SHUTDOWN_TIMEOUT=4 \
     APACHE_SERVER_LIMIT=32 \
     APACHE_MAX_CONNECTIONS_PER_CHILD=5000 \
     APACHE_MAX_REQUEST_WORKERS=800 \
@@ -284,9 +289,11 @@ COPY --chmod=0755 src/script/install-extensions.sh /usr/local/bin/install-extens
 
 # Layer 04: Directories, then an explicit list of Apache modules, configurations and sites
 # /run/yii2 holds the runtime state; the entrypoint creates its content at every start for the running user, so it is
-# world-writable with the sticky bit (like /tmp) instead of belonging to one user. Everything under /etc stays root's.
+# world-writable with the sticky bit (like /tmp) instead of belonging to one user. Everything under /etc stays root's,
+# including /etc/entrypoint.d, which ships empty for the startup hooks of derived images.
 RUN install -d -o www-data -g www-data /var/www/.composer /var/www/.composer/cache /var/www/.npm /var/www/app \
     && install -d -m 1777 /run/yii2 \
+    && install -d -m 0755 /etc/entrypoint.d \
     && chown -R root:root /etc/apache2 \
     && chmod 0755 /etc/apache2/ssl \
     && rm -rf /var/cache/apache2 /var/lib/php /var/lock/apache2 /var/run/apache2 \
@@ -302,12 +309,18 @@ RUN install -d -o www-data -g www-data /var/www/.composer /var/www/.composer/cac
 # END runtime configuration
 #------------------------------------------------------------------------------
 
-# Image metadata labels
+# Image metadata labels. The io.github.yii2-extensions keys repeat four of the earlier keys without a namespace, which
+# stay for compatibility (removing them is a breaking change); maintainer is covered by authors and vendor. created,
+# revision and version come from docker-bake.hcl.
 LABEL apache.version="2.4" \
     build.type="${BUILD_TYPE}" \
     debian.version="trixie" \
     maintainer="yii2-extensions" \
     php.version="${PHP_VERSION}" \
+    io.github.yii2-extensions.apache.version="2.4" \
+    io.github.yii2-extensions.build.type="${BUILD_TYPE}" \
+    io.github.yii2-extensions.debian.version="trixie" \
+    io.github.yii2-extensions.php.version="${PHP_VERSION}" \
     org.opencontainers.image.authors="@terabytesoftw" \
     org.opencontainers.image.base.name="php:${PHP_BASE_TAG}-fpm-trixie" \
     org.opencontainers.image.description="Debian Trixie + PHP ${PHP_VERSION} FPM + Apache with HTTP/2 support for Yii2 applications. Build type: ${BUILD_TYPE}" \
@@ -317,6 +330,7 @@ LABEL apache.version="2.4" \
     org.opencontainers.image.title="Yii2 Apache Docker Image" \
     org.opencontainers.image.vendor="yii2-extensions"
 
+# Default of APP_BASE_DIR; a container that moves the application sets its working directory as well (-w, working_dir)
 WORKDIR /var/www/app
 
 # The whole stack runs as www-data; --user <uid>:<gid> runs it as any user, --user root restores the root start
@@ -326,7 +340,12 @@ USER www-data
 # Defaults of APACHE_HTTP_PORT and APACHE_HTTPS_PORT
 EXPOSE 80 443
 
-HEALTHCHECK --interval=30s --timeout=5s --start-period=40s --retries=3 CMD ["healthcheck"]
+# Probes every second while the container starts (start interval, Docker Engine 25 or newer), every 30 seconds after
+HEALTHCHECK --interval=30s --timeout=5s --start-period=40s --start-interval=1s --retries=3 CMD ["healthcheck"]
+
+# supervisord, the container's main process, stops on SIGTERM: it stops Apache gracefully (SIGWINCH), then PHP-FPM
+# (SIGQUIT), within Docker's default 10-second grace period. A command given to docker run receives SIGTERM itself.
+STOPSIGNAL SIGTERM
 
 ENTRYPOINT ["entrypoint"]
 

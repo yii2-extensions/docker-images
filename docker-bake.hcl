@@ -21,6 +21,13 @@ variable "VERSION" {
   default = ""
 }
 
+# Release (X.Y.Z, without the leading "v") the source belongs to, for the OCI "version" label. CI sets it from the
+# release tag it builds, also on the weekly rebuild, which leaves VERSION empty so that the frozen tags do not move.
+# The label falls back to VERSION, then to "dev" for a build outside a release (pull requests, local builds).
+variable "RELEASE" {
+  default = ""
+}
+
 # PHP version whose "prod" variant also receives the "latest" tag.
 variable "LATEST_PHP" {
   default = "8.5"
@@ -71,7 +78,7 @@ target "_common" {
     for key, value in {
       "org.opencontainers.image.created"  = CREATED
       "org.opencontainers.image.revision" = REVISION
-      "org.opencontainers.image.version"  = VERSION
+      "org.opencontainers.image.version"  = RELEASE != "" ? RELEASE : (VERSION != "" ? VERSION : "dev")
     } : key => value if value != ""
   }
 }

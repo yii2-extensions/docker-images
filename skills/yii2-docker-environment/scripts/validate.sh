@@ -36,9 +36,13 @@ docker image inspect "$image" >/dev/null || {
     echo "Pull the verified image first: docker pull $image" >&2
     exit 1
 }
-variant="$(docker image inspect --format '{{index .Config.Labels "build.type"}}' "$image")"
+# The namespaced label first; images of v2.5.0 and earlier have only build.type.
+variant="$(docker image inspect --format '{{index .Config.Labels "io.github.yii2-extensions.build.type"}}' "$image")"
+if [[ -z "$variant" ]]; then
+    variant="$(docker image inspect --format '{{index .Config.Labels "build.type"}}' "$image")"
+fi
 [[ "$variant" == prod || "$variant" == dev || "$variant" == full ]] || {
-    echo 'Expected an image with a build.type label.' >&2
+    echo 'Expected an image with an io.github.yii2-extensions.build.type or build.type label.' >&2
     exit 1
 }
 docker image inspect --format 'Image {{.Id}} Platform {{.Os}}/{{.Architecture}} User {{.Config.User}}' "$image"

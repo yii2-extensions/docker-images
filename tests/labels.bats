@@ -1,0 +1,32 @@
+#!/usr/bin/env bats
+# Image labels: the OCI annotation keys and the namespaced labels of the image.
+# README.md "Image labels".
+
+load helpers
+
+@test "carries the OCI title, description, source, documentation, licenses, vendor, version and base image labels" {
+    local key
+    for key in title description source documentation licenses vendor version base.name; do
+        if [[ -z "$(image_label "org.opencontainers.image.${key}")" ]]; then
+            printf 'Missing or empty label: org.opencontainers.image.%s\n' "$key" >&2
+            return 1
+        fi
+    done
+
+    assert_equal BSD-3-Clause "$(image_label org.opencontainers.image.licenses)"
+    assert_equal https://github.com/yii2-extensions/docker-images "$(image_label org.opencontainers.image.source)"
+}
+
+@test "names its PHP version and variant under the io.github.yii2-extensions namespace and under the earlier keys" {
+    assert_equal "$IMAGE_PHP_VERSION" "$(image_label io.github.yii2-extensions.php.version)"
+    assert_equal "$IMAGE_PHP_VERSION" "$(image_label php.version)"
+    assert_equal "$IMAGE_VARIANT" "$(image_label io.github.yii2-extensions.build.type)"
+    assert_equal "$IMAGE_VARIANT" "$(image_label build.type)"
+}
+
+@test "names its Apache and Debian versions under the io.github.yii2-extensions namespace and under the earlier keys" {
+    assert_equal 2.4 "$(image_label io.github.yii2-extensions.apache.version)"
+    assert_equal 2.4 "$(image_label apache.version)"
+    assert_equal trixie "$(image_label io.github.yii2-extensions.debian.version)"
+    assert_equal trixie "$(image_label debian.version)"
+}

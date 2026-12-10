@@ -16,6 +16,9 @@ main() {
     # supervisord refuses its configuration when %(ENV_PHP_DISABLE_FUNCTIONS)s cannot be expanded. Restore the
     # Dockerfile default in that case; an explicitly empty value stays empty.
     export PHP_DISABLE_FUNCTIONS="${PHP_DISABLE_FUNCTIONS-exec,passthru,shell_exec,system,proc_open,popen}"
+    # supervisord reads it for the stopwaitsecs of Apache (conf.d/apache2.conf), so it must always be set
+    YII2_APACHE_STOPWAITSECS="$(apache_stop_wait_seconds)"
+    export YII2_APACHE_STOPWAITSECS
 
     print_banner
 
@@ -25,7 +28,8 @@ main() {
         log INFO "Running as $(current_user_label): the whole stack runs as this user"
     fi
 
-    # Runtime state for the running user, then the application directories
+    # Application paths (APP_BASE_DIR, APP_PUBLIC_DIR), runtime state for the running user, application directories
+    app_resolve_paths
     runtime_prepare
     setup_directories
 
@@ -37,7 +41,7 @@ main() {
     fi
 
     # Set final permissions
-    if is_root && [[ -d "/var/www/app" ]]; then
+    if is_root && [[ -d "$APP_BASE_DIR" ]]; then
         log INFO "Setting final permissions..."
         fix_app_permissions
     fi
@@ -50,6 +54,9 @@ main() {
 
     # Run migrations
     yii_run_migrations
+
+    # Startup hooks of derived images (/etc/entrypoint.d), with the command as arguments
+    run_startup_hooks "$@"
 
     log SUCCESS "Container initialization complete!"
     log INFO "Starting services..."

@@ -10,6 +10,12 @@ load helpers
     wait_for_docker_health healthy
 }
 
+@test "reports healthy to Docker within three seconds of answering, because it probes every second while starting" {
+    start_app
+
+    assert_less_than "$(milliseconds_until_docker_healthy)" 3000 "Milliseconds from answering to healthy"
+}
+
 @test "answers /health with a JSON status document, with or without a trailing slash" {
     start_app
 

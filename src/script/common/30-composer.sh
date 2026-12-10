@@ -19,14 +19,16 @@ composer_install() {
         return 0
     fi
 
+    local app="$APP_BASE_DIR"
+
     # Check for composer.json
-    if [[ ! -f "/var/www/app/composer.json" ]]; then
+    if [[ ! -f "${app}/composer.json" ]]; then
         log DEBUG "No composer.json found, skipping Composer"
         return 0
     fi
 
     # Skip if vendor exists and not forced
-    if [[ -d "/var/www/app/vendor" ]] && [[ "${FORCE_COMPOSER_INSTALL:-false}" != "true" ]]; then
+    if [[ -d "${app}/vendor" ]] && [[ "${FORCE_COMPOSER_INSTALL:-false}" != "true" ]]; then
         log INFO "Vendor directory exists, skipping Composer install"
         return 0
     fi
@@ -37,13 +39,13 @@ composer_install() {
     # Other users cannot change ownership; they need write access to the application directory already.
     local home=/var/www
     if is_root; then
-        if [[ "${FIX_PERMS:-true}" == "true" ]] && path_is_canonical /var/www/app; then
-            chown -R -P www-data:www-data /var/www/app
-            chmod -R g+rwX /var/www/app
+        if [[ "${FIX_PERMS:-true}" == "true" ]] && path_is_canonical "$app"; then
+            chown -R -P www-data:www-data "$app"
+            chmod -R g+rwX "$app"
         fi
     else
-        if [[ ! -w /var/www/app ]] || [[ -d /var/www/app/vendor && ! -w /var/www/app/vendor ]]; then
-            log ERROR "Composer cannot write to /var/www/app as $(current_user_label)"
+        if [[ ! -w "$app" ]] || [[ -d "${app}/vendor" && ! -w "${app}/vendor" ]]; then
+            log ERROR "Composer cannot write to ${app} as $(current_user_label)"
             app_directory_remedy
             fail_or_continue FAIL_ON_COMPOSER_ERROR false "Composer install skipped"
             return 0
@@ -67,7 +69,7 @@ composer_install() {
 
     local result=0
     (
-        cd /var/www/app || exit 1
+        cd "$app" || exit 1
         run_as_app_user env \
             HOME="$home" \
             COMPOSER_HOME="${home}/.composer" \
@@ -84,8 +86,8 @@ composer_install() {
     log SUCCESS "Composer dependencies installed successfully"
 
     # Make yii executable if it exists
-    if [[ -f "/var/www/app/yii" && ! -L "/var/www/app/yii" ]]; then
-        chmod +x /var/www/app/yii 2>/dev/null || true
+    if [[ -f "${app}/yii" && ! -L "${app}/yii" ]]; then
+        chmod +x "${app}/yii" 2>/dev/null || true
         log DEBUG "Made yii executable"
     fi
 }
