@@ -15,8 +15,9 @@ validation pass.
 ## Consult the canonical guides
 
 Identify the image actually used by the container, or the selected local image, with Docker inspect. Record its image
-ID, registry digest when available, platform and tag. Tags can move; an image digest is not a Git commit. Use verified
-build provenance or `org.opencontainers.image.revision` to locate matching source documentation in
+ID, registry digest when available, platform and tag. Tags can move; an image digest is not a Git commit. Use build
+provenance verified as the README section "Verify an image" shows (images published before signing have none) or
+`org.opencontainers.image.revision` to locate matching source documentation in
 <https://github.com/yii2-extensions/docker-images>. If no source revision can be established, report that gap. When the
 task targets a source checkout, inspect its current `HEAD` and files even when clean. Uncommitted files have no matching
 SHA; the checkout alone does not establish the running image's source revision.

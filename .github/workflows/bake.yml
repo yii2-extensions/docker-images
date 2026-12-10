@@ -26,6 +26,10 @@ on:
         default: false
         required: false
         type: boolean
+    outputs:
+      published:
+        description: Space-separated `IMAGE@digest` references of the published manifest lists; empty without `publish`.
+        value: ${{ jobs.merge.outputs.published }}
 
 name: bake
 
@@ -208,6 +212,9 @@ jobs:
       contents: read
       packages: write # Push the multi-platform manifest lists.
 
+    outputs:
+      published: ${{ steps.merge.outputs.published }}
+
     env:
       BAKE_PLATFORMS: linux/amd64 linux/arm64
       BAKE_ROLLING: ${{ inputs.rolling }}
@@ -254,7 +261,9 @@ jobs:
           path: ${{ runner.temp }}/tested
           pattern: tested-*
 
+      # The lists carry the SBOM and provenance attestations of the tested images; the release workflow signs them.
       - name: Publish the multi-platform manifest lists.
+        id: merge
         working-directory: source
         env:
           BAKE_DIGESTS_DIR: ${{ runner.temp }}/digests

@@ -7,7 +7,9 @@
 #         their first tag.
 # digest  pulls every image that `bake-build.sh digest` pushed, by the digest recorded in BAKE_METADATA_FILE, and
 #         tests it by that digest. When every image passed, writes BAKE_TESTED_FILE with the same shape as the
-#         metadata file, so bake-merge.sh can refuse to publish a digest that was not tested.
+#         metadata file, so bake-merge.sh can refuse to publish a digest that was not tested. The digest is that of an
+#         image index holding one platform image and its attestations; Docker pulls and runs that platform image,
+#         the one the published manifest list references.
 #
 # Every variant is tested even when an earlier one fails; the script fails when any did. Tests are never retried.
 #

@@ -52,6 +52,29 @@ docker buildx imagetools inspect ghcr.io/yii2-extensions/apache:8.5-debian-dev-v
 The release workflow publishes stable versions only. Locally generated Bake tags, particularly PHP 8.6 tags, are not
 evidence that those images exist in the registry.
 
+## Verify an image
+
+The release workflow signs every manifest list it publishes with
+[cosign](https://docs.sigstore.dev/cosign/system_config/installation/) keyless signing, and every platform image carries
+an SPDX SBOM and a SLSA provenance attestation. Frozen tags of v2.5.0 and earlier releases carry neither; the weekly
+rebuild adds both to the rolling tags. Resolve the tag to a digest, verify that digest, then use it:
+
+```bash
+image=ghcr.io/yii2-extensions/apache
+digest="$(docker buildx imagetools inspect "$image:8.5-debian-prod" --format '{{.Manifest.Digest}}')"
+
+cosign verify "$image@$digest" \
+    --certificate-oidc-issuer https://token.actions.githubusercontent.com \
+    --certificate-identity-regexp '^https://github\.com/yii2-extensions/docker-images/\.github/workflows/release\.yml@refs/(heads/main|tags/v[0-9]+\.[0-9]+\.[0-9]+)$'
+
+docker buildx imagetools inspect "$image@$digest" --format '{{json .Provenance}}'
+docker buildx imagetools inspect "$image@$digest" --format '{{json (index .SBOM "linux/amd64").SPDX}}'
+```
+
+The signature covers the manifest list, which names each platform image and its attestations by digest, so
+`docker pull "$image@$digest"` gets the verified image. The provenance of each platform records the source commit
+(`runDetails.metadata.buildkit_metadata.vcs`), the build arguments and the base image digests.
+
 ## Quick start
 
 First install [Docker Engine](https://docs.docker.com/engine/install/) or Docker Desktop and confirm `docker info`
@@ -328,12 +351,12 @@ digests that passed them.
 
 Continuous integration:
 
-| Workflow       | Trigger                                    | Purpose                                                                                     |
-| -------------- | ------------------------------------------ | ------------------------------------------------------------------------------------------- |
-| `build.yml`    | Pull requests, pushes to `main`            | Builds every PHP version on both architectures and runs the contract tests on every image.  |
-| `release.yml`  | Tags `vX.Y.Z`, weekly schedule, manual run | Publishes a release; the weekly run rebuilds the latest release and moves the rolling tags. |
-| `quality.yml`  | Pull requests, pushes                      | Organization quality checks, Hadolint and ShellCheck.                                       |
-| `security.yml` | Pull requests, pushes                      | Organization security checks.                                                               |
+| Workflow       | Trigger                                    | Purpose                                                                                           |
+| -------------- | ------------------------------------------ | ------------------------------------------------------------------------------------------------- |
+| `build.yml`    | Pull requests, pushes to `main`            | Builds every PHP version on both architectures and runs the contract tests on every image.        |
+| `release.yml`  | Tags `vX.Y.Z`, weekly schedule, manual run | Publishes and signs a release; the weekly run rebuilds the latest one and moves the rolling tags. |
+| `quality.yml`  | Pull requests, pushes                      | Organization quality checks, Hadolint and ShellCheck.                                             |
+| `security.yml` | Pull requests, pushes                      | Organization security checks.                                                                     |
 
 ## Documentation
 

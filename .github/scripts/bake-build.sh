@@ -3,9 +3,14 @@
 #
 # Usage: .github/scripts/bake-build.sh <build|digest>
 #
-# build   builds the images; with BAKE_LOAD=true it loads them into the local Docker image store for bake-test.sh,
-#         otherwise only the build cache is kept.
-# digest  pushes the images by digest and writes the bake metadata file BAKE_METADATA_FILE.
+# build   builds the images without attestations; with BAKE_LOAD=true it loads them into the local Docker image store
+#         for bake-test.sh, otherwise only the build cache is kept.
+# digest  pushes the images by digest with an SBOM and a SLSA provenance attestation (`mode=max`) each, and writes the
+#         bake metadata file BAKE_METADATA_FILE. Each pushed digest is then an image index of the platform image and
+#         its attestation manifest, which bake-merge.sh copies into the manifest list.
+#
+# The attestation options are set here, not in docker-bake.hcl, so a release rebuilt from an older tag, whose bake file
+# predates them, is attested the same way. On GitHub Actions the provenance names the workflow run as its builder.
 #
 # Building and pushing are retried, so a transient network failure (PECL, Debian mirrors, registries) does not fail
 # the job; BuildKit keeps the completed layers and runs a failed step again from a clean snapshot.
@@ -68,7 +73,7 @@ full_target="$(jq -r --arg php "$BAKE_PHP" \
     '.target | to_entries[] | select(.value.args.PHP_VERSION == $php and .value.args.BUILD_TYPE == "full") | .key' \
     <<<"$bake_json" | head -n 1)"
 
-args=(buildx bake --provenance=false --sbom=false)
+args=(buildx bake)
 for target in "${targets[@]}"; do
     args+=(--set "${target}.platform=${BAKE_PLATFORM}" --set "${target}.cache-from=type=registry,ref=${cache_ref}")
 done
@@ -81,7 +86,8 @@ if [[ "$mode" == build ]]; then
     if [[ "${BAKE_LOAD:-false}" == true ]]; then
         output=type=docker
     fi
-    build_args=("${args[@]}")
+    # Attestations would need the containerd image store to be loaded, and these images are never published.
+    build_args=("${args[@]}" --provenance=false --sbom=false)
     for target in "${targets[@]}"; do
         build_args+=(--set "${target}.output=${output}")
     done
@@ -99,12 +105,22 @@ fi
 
 : "${BAKE_METADATA_FILE:?BAKE_METADATA_FILE is required in digest mode}"
 mkdir -p "$(dirname "$BAKE_METADATA_FILE")"
-args+=(--metadata-file "$BAKE_METADATA_FILE")
-# Pushing by digest is idempotent, so a partly pushed attempt is safe to repeat
+provenance=mode=max
+if [[ -n "${GITHUB_RUN_ID:-}" ]]; then
+    provenance+=",builder-id=${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID}/attempts/${GITHUB_RUN_ATTEMPT}"
+fi
+args+=("--provenance=${provenance}" --sbom=true --metadata-file "$BAKE_METADATA_FILE")
+# Pushing by digest is safe to repeat; a repeated attempt records new attestations, so the metadata file names the
+# index of the last attempt.
 bake_with_retry "Push of PHP ${BAKE_PHP} on ${BAKE_PLATFORM}" "${args[@]}" "${targets[@]}"
 
 for target in "${targets[@]}"; do
     digest="$(jq -r --arg t "$target" '.[$t]["containerimage.digest"] // empty' "$BAKE_METADATA_FILE")"
     [[ "$digest" == sha256:* ]] || die "No digest recorded for ${target}."
+    media_type="$(jq -r --arg t "$target" '.[$t]["containerimage.descriptor"].mediaType // empty' "$BAKE_METADATA_FILE")"
+    case "$media_type" in
+        application/vnd.oci.image.index.v1+json | application/vnd.docker.distribution.manifest.list.v2+json) ;;
+        *) die "${target}: pushed '${media_type:-unknown}', not an image index with attestations." ;;
+    esac
     printf '%s %s@%s\n' "$target" "$IMAGE" "$digest"
 done

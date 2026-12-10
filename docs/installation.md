@@ -35,6 +35,10 @@ Use the exact tag or digest you inspected. A successful local Bake build does no
 missing or denied manifest can mean a wrong tag or registry access problem; do not substitute an invented tag. Rolling
 tags require a pull and container recreation to adopt updates.
 
+To confirm that a digest was published by this repository's release workflow, verify its cosign signature and read its
+SBOM and provenance as shown in [Verify an image](../README.md#verify-an-image). Frozen tags of v2.5.0 and earlier
+releases are not signed.
+
 ## Match the document root
 
 The image defaults to `/var/www/app/web`. The

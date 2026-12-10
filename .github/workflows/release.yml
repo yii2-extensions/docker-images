@@ -68,3 +68,38 @@ jobs:
       publish: true
       rolling: ${{ needs.resolve.outputs.rolling == 'true' }}
       cache-write: false
+
+  # Keyless signing of every manifest list published by this run, by digest. The Fulcio certificate names this
+  # workflow file and ref, which is what `cosign verify` in README.md checks.
+  sign:
+    name: Sign
+    needs: publish
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+
+    permissions:
+      contents: read
+      id-token: write # OIDC token exchanged for the short-lived signing certificate.
+      packages: write # Store the signatures next to the images in GitHub Container Registry.
+
+    steps:
+      - name: Checkout CI scripts.
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          sparse-checkout: .github/scripts
+
+      - name: Install cosign.
+        uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab # v4.1.4
+
+      - name: Log in to GitHub Container Registry.
+        uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ github.token }}
+
+      - name: Sign the published manifest lists.
+        env:
+          PUBLISHED: ${{ needs.publish.outputs.published }}
+        run: bash .github/scripts/release-sign.sh
