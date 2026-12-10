@@ -237,8 +237,8 @@ Every test of this file applies to the `apache` flavor only; `fpm.bats` checks t
 | prod: serves requests without OPcache timestamp checks, with the tracing JIT and HTTPS-only session cookies | [Variants][]                                                          | `apache`, `fpm` |
 | dev and full: serve requests with OPcache revalidating every file and the JIT disabled                      | [Variants][]                                                          | `apache`, `fpm` |
 | reads and writes PNG, JPEG, WebP and GIF with Imagick, and ships without Ghostscript                        | [Extending the image][] (Ghostscript is not included)                 | all             |
-| reports the errors of PHP_ERROR_REPORTING in web requests, every level but deprecations by default          | [PHP][] (`PHP_ERROR_REPORTING`)                                       |
-| applies a custom PHP_ERROR_REPORTING to web requests, and refuses a value that is not an error level        | [PHP][] (`PHP_ERROR_REPORTING`)                                       |
+| reports the errors of PHP_ERROR_REPORTING in web requests, every level but deprecations by default          | [PHP][] (`PHP_ERROR_REPORTING`)                                       | `apache`, `fpm` |
+| applies a custom PHP_ERROR_REPORTING to web requests, and refuses a value that is not an error level        | [PHP][] (`PHP_ERROR_REPORTING`)                                       | `apache`, `fpm` |
 | applies PHP_MEMORY_LIMIT to web requests                                                                    | [Configuration][], [PHP][]                                            | `apache`, `fpm` |
 | blocks the shell functions of PHP_DISABLE_FUNCTIONS in web requests, not in the CLI                         | [PHP][]                                                               | `apache`, `fpm` |
 | applies a custom PHP_DISABLE_FUNCTIONS to web requests                                                      | [PHP][]                                                               | `apache`, `fpm` |
