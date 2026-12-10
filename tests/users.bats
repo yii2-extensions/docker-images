@@ -11,10 +11,10 @@ load helpers
 }
 
 @test "runs the whole stack as any --user UID:GID, which needs no account in the image" {
-    start_container --user 4242:4242
+    start_container --user "${OTHER_UID}:${OTHER_UID}"
 
-    run -2 docker exec "$APP" getent passwd 4242
-    assert_equal "$(lines 'apache2 4242' 'php-fpm 4242' 'supervisord 4242')" "$(stack_users)"
+    run -2 docker exec "$APP" getent passwd "$OTHER_UID"
+    assert_equal "$(lines "apache2 ${OTHER_UID}" "php-fpm ${OTHER_UID}" "supervisord ${OTHER_UID}")" "$(stack_users)"
 }
 
 @test "creates runtime/, web/assets/ and vendor/ owned by the --user in a bind-mounted project" {
@@ -26,9 +26,9 @@ load helpers
 }
 
 @test "names the remedy when the --user cannot write the application directory" {
-    run -0 run_app --user 4242:4242 -- true
+    run -0 run_app --user "${OTHER_UID}:${OTHER_UID}" -- true
 
-    assert_contains "$output" "not writable by uid=4242"
+    assert_contains "$output" "not writable by uid=${OTHER_UID}"
     assert_contains "$output" "Remedy:"
 }
 

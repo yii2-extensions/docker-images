@@ -177,24 +177,25 @@ commit; the scripts are `.github/scripts/bake-test.sh` and `.github/scripts/bake
 
 #### `php.bats`: PHP and the tools of each variant
 
-| Test                                                                                                        | Guarantee                                                                 |
-| ----------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------- |
-| runs the PHP version the image is built for                                                                 | [Tags](../README.md#tags)                                                 |
-| loads every PHP extension of its variant                                                                    | [Variants][]                                                              |
-| prod: does not load Xdebug                                                                                  | [Variants][]                                                              |
-| prod and dev: do not execute assert() calls, which the README lists for full only                           | [Variants][] (`full`: "assertions enabled"). **Known failure**, see below |
-| prod: serves requests without OPcache timestamp checks, with the tracing JIT and HTTPS-only session cookies | [Variants][]                                                              |
-| dev and full: serve requests with OPcache revalidating every file and the JIT disabled                      | [Variants][]                                                              |
-| reads and writes PNG, JPEG, WebP and GIF with Imagick, and ships without Ghostscript                        | [Extending the image][] (Ghostscript is not included)                     |
-| applies PHP_MEMORY_LIMIT to web requests                                                                    | [Configuration][], [PHP][]                                                |
-| blocks the shell functions of PHP_DISABLE_FUNCTIONS in web requests, not in the CLI                         | [PHP][]                                                                   |
-| applies a custom PHP_DISABLE_FUNCTIONS to web requests                                                      | [PHP][]                                                                   |
-| keeps the default PHP_DISABLE_FUNCTIONS when the variable is removed from the container environment         | [PHP][]                                                                   |
-| starts PHP and PHP-FPM without startup warnings                                                             | Intended; derived images get the same check ([Extending the image][])     |
-| includes Composer                                                                                           | [Variants][]                                                              |
-| dev and full: include Node.js 24 and npm                                                                    | [Variants][]                                                              |
-| prod: ships without Node.js and npm                                                                         | [Variants][], [Upgrading from v1][]                                       |
-| ships without a compiler toolchain or the PHP source                                                        | [Extending the image][]                                                   |
+| Test                                                                                                        | Guarantee                                                             |
+| ----------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------- |
+| runs the PHP version the image is built for                                                                 | [Tags](../README.md#tags)                                             |
+| loads every PHP extension of its variant                                                                    | [Variants][]                                                          |
+| prod: does not load Xdebug                                                                                  | [Variants][]                                                          |
+| prod: compiles assert() calls out, so they cost nothing and never fail a request                            | [Variants][]                                                          |
+| dev and full: execute assert() calls and throw AssertionError when one fails                                | [Variants][]                                                          |
+| prod: serves requests without OPcache timestamp checks, with the tracing JIT and HTTPS-only session cookies | [Variants][]                                                          |
+| dev and full: serve requests with OPcache revalidating every file and the JIT disabled                      | [Variants][]                                                          |
+| reads and writes PNG, JPEG, WebP and GIF with Imagick, and ships without Ghostscript                        | [Extending the image][] (Ghostscript is not included)                 |
+| applies PHP_MEMORY_LIMIT to web requests                                                                    | [Configuration][], [PHP][]                                            |
+| blocks the shell functions of PHP_DISABLE_FUNCTIONS in web requests, not in the CLI                         | [PHP][]                                                               |
+| applies a custom PHP_DISABLE_FUNCTIONS to web requests                                                      | [PHP][]                                                               |
+| keeps the default PHP_DISABLE_FUNCTIONS when the variable is removed from the container environment         | [PHP][]                                                               |
+| starts PHP and PHP-FPM without startup warnings                                                             | Intended; derived images get the same check ([Extending the image][]) |
+| includes Composer                                                                                           | [Variants][]                                                          |
+| dev and full: include Node.js 24 and npm                                                                    | [Variants][]                                                          |
+| prod: ships without Node.js and npm                                                                         | [Variants][], [Upgrading from v1][]                                   |
+| ships without a compiler toolchain or the PHP source                                                        | [Extending the image][]                                               |
 
 #### `responses.bats`: responses pass through as the application sends them
 
@@ -225,9 +226,8 @@ commit; the scripts are `.github/scripts/bake-test.sh` and `.github/scripts/bake
 
 ### Known failures
 
-| Test                                                                              | Observed                                                                                                                     | Open question                                                                                                          |
-| --------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------- |
-| prod and dev: do not execute assert() calls, which the README lists for full only | `zend.assertions=1` in every variant: the image ships no `php.ini`, so the PHP default applies and `assert()` runs in `prod` | Set `zend.assertions=-1` in `prod` (and decide for `dev`), or state in the README that assertions run in every variant |
+None at the moment. A test that shows the image does not meet a documented behavior is marked with `known_failure` and
+listed here with what was observed, until the image is fixed.
 
 ### Write a test
 

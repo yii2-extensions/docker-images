@@ -29,6 +29,13 @@ APP_DIR="${BATS_TEST_TMPDIR-}/app"
 # The host user. A project mounted from the host belongs to it, as in the README quick start.
 HOST_USER="$(id -u):$(id -g)"
 
+# A user id that has no account in the image and is not the host user, so a file only the host user may read or write
+# stays closed to it.
+OTHER_UID=4242
+if [[ "$(id -u)" == "$OTHER_UID" ]]; then
+    OTHER_UID=4243
+fi
+
 # The image build_derived_image builds, one per test.
 DERIVED_IMAGE="image-contract-${CONTRACT_RUN_ID-}-${BATS_SUITE_TEST_NUMBER-}-derived"
 
@@ -41,6 +48,8 @@ DERIVED_IMAGE="image-contract-${CONTRACT_RUN_ID-}-${BATS_SUITE_TEST_NUMBER-}-der
 prepare_app() {
     if [[ ! -d "$APP_DIR" ]]; then
         cp -R "$FIXTURE_DIR" "$APP_DIR"
+        # readable by every user whatever the umask of the caller: a test may run the image as another user id.
+        chmod -R a+rX "$APP_DIR"
     fi
 }
 
@@ -132,6 +141,9 @@ make_certificate() {
     docker run --rm --pull never --name "$CONTAINER" --user "$HOST_USER" --volume "$1:/certificate:Z" \
         --entrypoint openssl "$IMAGE" req -x509 -newkey rsa:2048 -nodes -days 1 -subj "/CN=$2" \
         -addext "subjectAltName=DNS:$2" -keyout /certificate/key.pem -out /certificate/cert.pem 2>&1
+    # the directory and the certificate are readable by every user whatever the umask; the key stays as openssl wrote it.
+    chmod a+rx "$1"
+    chmod a+r "$1/cert.pem"
 }
 
 # Waits until the healthcheck command of the image passes inside APP, up to 60 seconds. Fails when the container stops
@@ -296,9 +308,10 @@ assert_not_contains() {
 }
 
 # Usage: assert_json <document> <jq condition>
-# Succeeds when the jq condition is true for the JSON document.
+# Succeeds when the input is exactly one JSON document and the jq condition is true for it. An empty answer fails:
+# without `--slurp`, jq 1.6 exits with 0 on empty input and never evaluates the condition.
 assert_json() {
-    if ! jq --exit-status "$2" >/dev/null 2>&1 <<<"$1"; then
+    if ! jq --exit-status --slurp "length == 1 and (.[0] | (${2}))" >/dev/null 2>&1 <<<"$1"; then
         printf 'JSON condition not met: %s\n  document: %s\n' "$2" "$1" >&2
         return 1
     fi

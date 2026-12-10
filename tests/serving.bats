@@ -69,12 +69,13 @@ load helpers
 @test "serves HTTP only, and says why, when the --user cannot read the mounted key" {
     make_certificate "${BATS_TEST_TMPDIR}/certs" app.example.test
     chmod 0600 "${BATS_TEST_TMPDIR}/certs/key.pem"
-    start_app --user 4242:4242 --volume "${BATS_TEST_TMPDIR}/certs:/run/certs:ro,Z" SSL_AUTO_GENERATE=false \
+    start_app --user "${OTHER_UID}:${OTHER_UID}" --volume "${BATS_TEST_TMPDIR}/certs:/run/certs:ro,Z" \
+        SSL_AUTO_GENERATE=false \
         SSL_CERT_FILE=/run/certs/cert.pem SSL_KEY_FILE=/run/certs/key.pem
 
     assert_json "$(http_get /site/index)" '.fixture == "ok"'
     assert_equal 000 "$(https_status /site/index)" "HTTPS status (000: nothing answers)"
-    assert_contains "$(docker logs "$APP" 2>&1)" "is not readable by uid=4242"
+    assert_contains "$(docker logs "$APP" 2>&1)" "is not readable by uid=${OTHER_UID}"
 }
 
 @test "serves the document root set by APACHE_DOCUMENT_ROOT, with its published assets" {

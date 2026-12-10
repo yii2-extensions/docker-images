@@ -55,13 +55,20 @@ variant_extensions() {
     assert_equal "not loaded" "$output"
 }
 
-@test "prod and dev: do not execute assert() calls, which the README lists for full only" {
-    only_for_variants prod dev
-    known_failure "prod and dev run with zend.assertions=1, the PHP default without a php.ini"
+@test "prod: compiles assert() calls out, so they cost nothing and never fail a request" {
+    only_for_variants prod
 
-    run -0 run_in_image php -r 'echo ini_get("zend.assertions");'
+    run -0 run_in_image php -r 'assert(false); echo ini_get("zend.assertions");'
 
     assert_equal -1 "$output" "zend.assertions"
+}
+
+@test "dev and full: execute assert() calls and throw AssertionError when one fails" {
+    only_for_variants dev full
+
+    run -0 run_in_image php -r 'try { assert(false); echo "not executed"; } catch (AssertionError) { echo "thrown"; }'
+
+    assert_equal thrown "$output"
 }
 
 @test "prod: serves requests without OPcache timestamp checks, with the tracing JIT and HTTPS-only session cookies" {

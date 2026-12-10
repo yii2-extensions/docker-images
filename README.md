@@ -126,9 +126,11 @@ run during the build. The image does not configure your database or persist uplo
 | `full`  | `dev` plus oci8, pdo_oci, pdo_sqlsrv, sqlsrv, tidy                                | Composer, Node.js 24, npm, Oracle Instant Client, Microsoft ODBC Driver 18 |
 
 - `prod`: OPcache without timestamp validation and with the tracing JIT, session cookies restricted to HTTPS
-  (`session.cookie_secure`) and `SameSite=Strict`, no Composer install at startup by default.
-- `dev`: OPcache revalidates files on every request, JIT disabled, Xdebug loaded.
-- `full`: `dev` plus the Oracle and SQL Server drivers and assertions enabled, JIT disabled as in `dev` (Xdebug is
+  (`session.cookie_secure`) and `SameSite=Strict`, `assert()` calls compiled out (`zend.assertions=-1`), no Composer
+  install at startup by default.
+- `dev`: OPcache revalidates files on every request, JIT disabled, Xdebug loaded, `assert()` calls executed
+  (`zend.assertions=1`).
+- `full`: `dev` plus the Oracle and SQL Server drivers, JIT disabled and assertions executed as in `dev` (Xdebug is
   loaded); intended for test suites that cover every database driver.
 
 Compressed size of the PHP 8.5 images:
