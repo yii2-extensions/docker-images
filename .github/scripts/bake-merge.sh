@@ -13,6 +13,11 @@
 # with an SBOM and a provenance attestation of that image, and the manifest list must consist of exactly the entries of
 # the tested indexes, checked on the planned list before it is pushed and on the list read back by digest after.
 #
+# Every list goes to the repository the bake file names for its target (bake-targets.sh), one per flavor since the
+# flavors: the image-* target's tags and the digest-* target's output must name the same repository, and a list is
+# made of the digests of its own digest-* target only, read from that repository, so the images of one flavor never
+# end up in another flavor's list or repository.
+#
 # Usage: .github/scripts/bake-merge.sh
 #
 # Environment:
@@ -21,7 +26,7 @@
 #   BAKE_PLATFORMS    Space-separated platforms every stable target must have (for example `linux/amd64 linux/arm64`).
 #   BAKE_ROLLING      `false` hands over only the frozen tags (those that exist only because VERSION is set).
 #   BAKE_DRY_RUN      `true` prints the manifest lists without pushing them.
-#   IMAGE, VERSION are read by docker-bake.hcl itself.
+#   IMAGE, NAMESPACE, VERSION are read by docker-bake.hcl itself.
 #
 # Outputs (GITHUB_OUTPUT): `published`, a JSON array with one `{target, image, digest, tags}` object per manifest list
 # pushed, written only when every list was pushed and read back (release-sign.sh and release-tag.sh read it).
@@ -37,7 +42,10 @@ die() {
     exit 1
 }
 
-: "${IMAGE:?IMAGE is required}" "${BAKE_DIGESTS_DIR:?BAKE_DIGESTS_DIR is required}"
+# shellcheck source=.github/scripts/bake-targets.sh
+source "$(dirname "${BASH_SOURCE[0]}")/bake-targets.sh"
+
+: "${BAKE_DIGESTS_DIR:?BAKE_DIGESTS_DIR is required}"
 : "${BAKE_TESTED_DIR:?BAKE_TESTED_DIR is required}"
 : "${BAKE_PLATFORMS:?BAKE_PLATFORMS is required}"
 read -r -a platforms <<<"$BAKE_PLATFORMS"
@@ -65,10 +73,10 @@ digests_by_target() {
     ' "$@"
 }
 
-# Usage: raw_manifest <digest>
-# Prints the manifest or index stored in the registry as IMAGE@digest.
+# Usage: raw_manifest <repository> <digest>
+# Prints the manifest or index stored in the registry as repository@digest.
 raw_manifest() {
-    "$docker_bin" buildx imagetools inspect --raw "${IMAGE}@$1"
+    "$docker_bin" buildx imagetools inspect --raw "$1@$2"
 }
 
 # Usage: entries <manifest list JSON>...
@@ -83,11 +91,11 @@ entry_digests() {
     jq -r '[.[].digest] | join(" ")' <<<"$1"
 }
 
-# Usage: check_tested_index <target> <digest> <index JSON>
+# Usage: check_tested_index <target> <repository> <digest> <index JSON>
 # Checks that a tested per-platform digest is an index of one platform image and of attestation manifests of that
 # image, with an SBOM and a provenance attestation among them. Prints "<os>/<arch> <image digest>".
 check_tested_index() {
-    local target="$1" digest="$2" index="$3" verdict attestation manifest attestations=''
+    local target="$1" repository="$2" digest="$3" index="$4" verdict attestation manifest attestations=''
     local -a fields
 
     verdict="$(jq -r '
@@ -114,7 +122,7 @@ check_tested_index() {
 
     read -r -a fields <<<"${verdict#ok }"
     for attestation in "${fields[@]:2}"; do
-        manifest="$(raw_manifest "$attestation")" || die "${target}: cannot read ${IMAGE}@${attestation}."
+        manifest="$(raw_manifest "$repository" "$attestation")" || die "${target}: cannot read ${repository}@${attestation}."
         attestations+="${manifest}"$'\n'
     done
     jq -e -s --arg predicate "$SBOM_PREDICATE" '
@@ -134,27 +142,36 @@ tested_json="$(digests_by_target "${tested_files[@]}")"
 
 image_json="$(VERSION="$version" "$docker_bin" buildx bake --print image)" || die "bake --print image failed."
 rolling_json="$(VERSION='' "$docker_bin" buildx bake --print image)" || die "bake --print image failed."
+digest_json="$("$docker_bin" buildx bake --print digest)" || die "bake --print digest failed."
 
-# One line per stable target: name<TAB>space-separated tags.
-plan="$(jq -r --argjson rolling "$rolling_json" --arg frozen_only "$([[ "$rolling" == true ]] && echo false || echo true)" '
+# One line per stable target: name<TAB>repository<TAB>space-separated tags. The repository of the image-* target, from
+# its tags, must be the one its digest-* target pushed to.
+plan="$(jq -r --argjson rolling "$rolling_json" --argjson digests "$digest_json" \
+    --arg frozen_only "$([[ "$rolling" == true ]] && echo false || echo true)" "${BAKE_JQ_REPOSITORY}"'
     .target | to_entries[]
     | select(.value.args.PHP_BASE_TAG == .value.args.PHP_VERSION)
     | .key as $name
+    | (.value | repository) as $repository
+    | ($digests.target["digest-" + ($name | ltrimstr("image-"))] // {} | repository) as $pushed
+    | if $repository == "" or $pushed != $repository then
+        error("\($name) names the repository \($repository | tojson), its digest target \($pushed | tojson)")
+    else . end
     | (.value.tags // []) as $tags
     | (if $frozen_only == "true" then $tags - ($rolling.target[$name].tags // []) else $tags end) as $publish
-    | "\($name)\t\($publish | join(" "))"
-' <<<"$image_json" | sort)"
+    | "\($name)\t\($repository)\t\($publish | join(" "))"
+' <<<"$image_json" | sort)" || die "Cannot plan the manifest lists from the bake file."
 [[ -n "$plan" ]] || die "No stable image target to publish."
 
 expected_platforms="$(printf '%s\n' "${platforms[@]}" | sort | paste -sd ' ')"
 
 # First pass: validate every target before anything is pushed, so a missing digest never yields a partial release.
 targets=()
+repositories=()
 tag_lines=()
 digest_lines=()
 image_lines=()
 entry_lines=()
-while IFS=$'\t' read -r target tags; do
+while IFS=$'\t' read -r target repository tags; do
     [[ -n "$tags" ]] || die "No tag to publish for ${target}."
     digest_target="digest-${target#image-}"
     mapfile -t digests < <(jq -r --arg t "$digest_target" '.[$t] // [] | unique | .[]' <<<"$digests_json")
@@ -175,8 +192,8 @@ while IFS=$'\t' read -r target tags; do
     images=()
     found_platforms=()
     for digest in "${digests[@]}"; do
-        index="$(raw_manifest "$digest")" || die "${digest_target}: cannot read ${IMAGE}@${digest}."
-        checked="$(check_tested_index "$digest_target" "$digest" "$index")"
+        index="$(raw_manifest "$repository" "$digest")" || die "${digest_target}: cannot read ${repository}@${digest}."
+        checked="$(check_tested_index "$digest_target" "$repository" "$digest" "$index")"
         indexes+=("$index")
         found_platforms+=("${checked%% *}")
         images+=("${checked#* }")
@@ -186,6 +203,7 @@ while IFS=$'\t' read -r target tags; do
         die "${digest_target}: tested images are for '${found}', expected '${expected_platforms}'."
 
     targets+=("$target")
+    repositories+=("$repository")
     tag_lines+=("$tags")
     digest_lines+=("${digests[*]}")
     image_lines+=("${images[*]}")
@@ -197,6 +215,7 @@ summary="## Manifest lists pushed by digest"$'\n\n'"| Target | Manifest list | T
 handoff='[]'
 
 for i in "${!targets[@]}"; do
+    repository="${repositories[$i]}"
     read -r -a tag_list <<<"${tag_lines[$i]}"
     read -r -a digests <<<"${digest_lines[$i]}"
     read -r -a images <<<"${image_lines[$i]}"
@@ -204,7 +223,7 @@ for i in "${!targets[@]}"; do
 
     sources=()
     for digest in "${digests[@]}"; do
-        sources+=("${IMAGE}@${digest}")
+        sources+=("${repository}@${digest}")
     done
 
     printf '%s -> %s\n' "${targets[$i]}" "${tag_list[*]}"
@@ -222,25 +241,26 @@ for i in "${!targets[@]}"; do
 
     if [[ "$dry_run" == true ]]; then
         printf '%s\n' "$planned"
-        printf 'planned %s@%s\n' "$IMAGE" "$list_digest"
+        printf 'planned %s@%s\n' "$repository" "$list_digest"
         summary+="| \`${targets[$i]}\` | dry run \`${list_digest}\` | $(printf "\`%s\` " "${tag_list[@]}")| $(printf "\`%s\` " "${images[@]}")|"$'\n'
         continue
     fi
 
     # A reference by digest pushes the list without creating or moving a tag.
-    "$docker_bin" buildx imagetools create --tag "${IMAGE}@${list_digest}" "${sources[@]}" ||
-        die "${targets[$i]}: cannot push the manifest list ${IMAGE}@${list_digest}."
+    "$docker_bin" buildx imagetools create --tag "${repository}@${list_digest}" "${sources[@]}" ||
+        die "${targets[$i]}: cannot push the manifest list ${repository}@${list_digest}."
 
     # Read the list back by that digest: the content checked is the content that is signed and later tagged.
-    published_list="$(raw_manifest "$list_digest")" || die "${targets[$i]}: cannot read ${IMAGE}@${list_digest}."
+    published_list="$(raw_manifest "$repository" "$list_digest")" ||
+        die "${targets[$i]}: cannot read ${repository}@${list_digest}."
     if [[ "$(jq -cS . <<<"$published_list")" != "$(jq -cS . <<<"$planned")" ]]; then
-        die "${targets[$i]}: manifest list ${IMAGE}@${list_digest} differs from the planned one."
+        die "${targets[$i]}: manifest list ${repository}@${list_digest} differs from the planned one."
     fi
 
-    handoff="$(jq -c --arg target "${targets[$i]}" --arg image "$IMAGE" --arg digest "$list_digest" \
+    handoff="$(jq -c --arg target "${targets[$i]}" --arg image "$repository" --arg digest "$list_digest" \
         --arg tags "${tag_lines[$i]}" '. + [{target: $target, image: $image, digest: $digest, tags: ($tags | split(" "))}]' \
         <<<"$handoff")"
-    printf 'pushed %s@%s\n' "$IMAGE" "$list_digest"
+    printf 'pushed %s@%s\n' "$repository" "$list_digest"
     summary+="| \`${targets[$i]}\` | \`${list_digest}\` | $(printf "\`%s\` " "${tag_list[@]}")| $(printf "\`%s\` " "${images[@]}")|"$'\n'
 done
 

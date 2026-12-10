@@ -8,9 +8,12 @@ metadata:
 
 # Run and validate a Yii Docker environment
 
-Use the application's instructions and actual PHP/Composer constraints. These are Apache/PHP-FPM images, not a Yii
-installer or Composer package. Do not change Dockerfiles, daemon configuration or release workflows just to make a local
-validation pass.
+Use the application's instructions and actual PHP/Composer constraints. These are PHP images in three flavors, not a Yii
+installer or Composer package: `apache` (Apache in front of PHP-FPM), `fpm` (PHP-FPM alone, FastCGI on port 9000 behind
+a web server in another container) and `cli` (the PHP command line), each its own package
+(`ghcr.io/yii2-extensions/<flavor>`) with the same tags; the `io.github.yii2-extensions.flavor` label names it, and an
+image without that label is an `apache` image. Do not change Dockerfiles, daemon configuration or release workflows just
+to make a local validation pass.
 
 ## Consult the canonical guides
 
@@ -42,7 +45,9 @@ another Yii Docker project's tags or configuration.
    user-namespace remapping; report unsupported modes without changing daemon configuration or permissions. Compose is
    optional; Buildx is needed for Bake builds only.
 2. Inspect the requested registry manifest before pulling a new tag. Match the application's PHP constraints and
-   required tools to the README variant table. Experimental Bake targets do not imply a published registry tag.
+   required tools to the README variant table, and its web server to the flavor: `apache` serves HTTP itself, `fpm`
+   needs a web server container that passes the entry script over FastCGI, `cli` serves nothing. Experimental Bake
+   targets do not imply a published registry tag.
 3. Inspect the application's bootstrap, lockfile, mounts and test commands before starting it. Determine what reads
    `YII_ENV`/`YII_DEBUG`; do not assume environment variables override PHP constants.
 4. Use the host UID:GID for Linux bind mounts. Account for hidden image files under a project mount and for the
@@ -52,7 +57,8 @@ another Yii Docker project's tags or configuration.
 
 ## Validate with evidence
 
-For a stack check without application dependencies, use the bundled helper after pulling the selected image:
+For a stack check of an `apache` image without application dependencies, use the bundled helper after pulling the
+selected image (it refuses the other flavors; their checks are the image contract tests of `docs/testing.md`):
 
 ```bash
 bash <skill-directory>/scripts/validate.sh <verified-local-image>
@@ -83,15 +89,24 @@ These defaults look like faults but are image contracts; report them instead of 
   and `FAIL_ON_SERVICE_TIMEOUT` default to `false`; `FAIL_ON_MIGRATION_ERROR` defaults to `true`.
 - The image runs as `www-data`. With another UID the entrypoint cannot change ownership, so the application directory
   must already be writable by that user; root initialization is an explicit `--user root` choice.
-- The application lives at `APP_BASE_DIR` (default `/var/www/app`) with its public directory `APP_PUBLIC_DIR` (default
-  `web`); a mount elsewhere needs both variables and a matching working directory, and an `APACHE_DOCUMENT_ROOT` other
-  than `/var/www/app/web` overrides `APP_PUBLIC_DIR`. Files named `*.sh` directly in `/etc/entrypoint.d` run before
-  every command, one-off commands included, and a failing one stops the container; other files there, such as an
-  extensionless `10-setup`, are ignored. As root, hooks run only from a directory and files that root owns and only root
-  can write.
+- The application lives at `APP_BASE_DIR` (default `/var/www/app` in `apache`, `/app` in `fpm` and `cli`) with its
+  public directory `APP_PUBLIC_DIR` (default `web` in `apache`, `public` otherwise); a mount elsewhere needs both
+  variables and a matching working directory, and in `apache` an `APACHE_DOCUMENT_ROOT` other than `/var/www/app/web`
+  overrides `APP_PUBLIC_DIR`. Files named `*.sh` directly in `/etc/entrypoint.d` run before every command, one-off
+  commands included, and a failing one stops the container; other files there, such as an extensionless `10-setup`, are
+  ignored. As root, hooks run only from a directory and files that root owns and only root can write.
 - `docker stop` waits for requests in flight up to `APACHE_GRACEFUL_SHUTDOWN_TIMEOUT` (default 4 seconds); with that
   default a stop takes up to about six seconds. A larger timeout makes the stop longer by the same amount, and the
-  runtime's grace period must exceed it by at least five seconds. That is a graceful stop, not a hang.
+  runtime's grace period must exceed it by at least five seconds. That is a graceful stop, not a hang. The `fpm` flavor
+  waits up to `PHP_FPM_PROCESS_CONTROL_TIMEOUT` (default 5 seconds) on `SIGQUIT`.
+- The `fpm` flavor answers no HTTP: requests reach it through the web server's FastCGI on port 9000, which must stay
+  unpublished, and that web server must see the application at the same path as PHP-FPM, `APP_BASE_DIR` (default
+  `/app`), and serve `APP_PUBLIC_DIR` under it; a web server configured for `/app` sends script paths PHP-FPM cannot
+  find once `APP_BASE_DIR` moves. Its `healthcheck` asks PHP-FPM for `PHP_FPM_PING_PATH`; PHP-FPM answers the ping page,
+  and the status page with `ENABLE_FPM_STATUS=true`, to every FastCGI client, so the web server must not route them.
+- The `cli` flavor runs the command under `tini`, installs no Composer dependencies at startup unless
+  `SKIP_COMPOSER_INSTALL=false`, has no health check, and keeps every PHP function (`PHP_DISABLE_FUNCTIONS` applies to
+  PHP-FPM only). On `docker stop` a command without a `SIGTERM` handler ends with status 143.
 
 ## Clean up and report
 

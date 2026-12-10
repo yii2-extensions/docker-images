@@ -1,7 +1,8 @@
 # Use the images with an application
 
-The commands below assume the [quick start](../README.md#quick-start) container named `app` and an application mounted
-at `/var/www/app`. Use your actual container name for another environment.
+The commands below assume the [quick start](../README.md#quick-start) container named `app` of the `apache` flavor and
+an application mounted at `/var/www/app`, unless a section names another flavor. The `fpm` and `cli` flavors mount the
+application at `/app`. Use your actual container name for another environment.
 
 ## Composer and console commands
 
@@ -28,6 +29,41 @@ docker run --rm --user "$(id -u):$(id -g)" \
     ghcr.io/yii2-extensions/apache:8.5-debian-dev-v2.0.0 php -v
 ```
 
+The `cli` flavor is made for these commands: it skips the Composer install unless `SKIP_COMPOSER_INSTALL=false`, runs
+the command under `tini` in `/app` and exits with its status. Run console commands, Composer and test suites with it,
+beside a web container or in CI:
+
+```bash
+docker run --rm --user "$(id -u):$(id -g)" -v "$PWD":/app ghcr.io/yii2-extensions/cli:8.5-debian-dev ./yii help
+docker run --rm --user "$(id -u):$(id -g)" -v "$PWD":/app -e COMPOSER_HOME=/tmp/composer \
+    ghcr.io/yii2-extensions/cli:8.5-debian-dev composer install --no-interaction --prefer-dist
+docker run --rm -it ghcr.io/yii2-extensions/cli:8.5-debian-dev
+```
+
+The last command opens the interactive PHP shell, the image's default command. A queue worker runs the same way as a
+long-lived service; see the [README](../README.md#console-commands-and-queue-workers) for a Compose example and how it
+stops.
+
+## PHP-FPM behind a web server
+
+The `fpm` flavor serves nothing over HTTP. The web server in front of it, in its own container on the same network,
+serves the files of the public directory and passes the entry script over FastCGI to port 9000; it must see the
+application at the same path as PHP-FPM, `APP_BASE_DIR` (`/app` by default), with `APP_PUBLIC_DIR` under it as its
+document root, and must not pass any other PHP file. The [README](../README.md#php-fpm-behind-nginx) has a Compose file
+and an nginx server block for `nginx/nginx-unprivileged`, which runs without root on port 8080. The official `nginx`
+image works with the same server block and the same port mapping (`8080` inside the container); to serve on port 80
+inside the container, change both the `listen` directive and the container side of the mapping (`127.0.0.1:8080:80`).
+Keep port 9000 unpublished.
+
+```bash
+docker compose exec app php -v
+docker compose exec app healthcheck
+docker compose logs app
+```
+
+`healthcheck` asks PHP-FPM for its ping page, as the Docker health check does. PHP-FPM writes its request log, without
+the health check's requests, to standard error, as the official image does; the web server keeps its own access log.
+
 ## Mounts and persistence
 
 A bind mount of the project at `/var/www/app` hides files copied there by a derived image, including `vendor/`. Do not
@@ -53,7 +89,7 @@ only the `runtime` directory at the application root. For `v2.0.0`, adapt the
 docker logs --tail 100 app
 docker inspect --format '{{json .State.Health}}' app
 docker exec app healthcheck
-docker exec app apache2ctl configtest
+docker exec app apache2ctl configtest   # apache flavor
 docker exec app php -v
 docker exec app php -m
 curl --fail http://127.0.0.1:8080/health

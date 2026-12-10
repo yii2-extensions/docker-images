@@ -72,6 +72,7 @@ variant_extensions() {
 }
 
 @test "prod: serves requests without OPcache timestamp checks, with the tracing JIT and HTTPS-only session cookies" {
+    only_for_flavors apache fpm
     only_for_variants prod
     start_app
 
@@ -80,6 +81,7 @@ variant_extensions() {
 }
 
 @test "dev and full: serve requests with OPcache revalidating every file and the JIT disabled" {
+    only_for_flavors apache fpm
     only_for_variants dev full
     start_app
 
@@ -108,12 +110,16 @@ variant_extensions() {
 }
 
 @test "applies PHP_MEMORY_LIMIT to web requests" {
+    only_for_flavors apache fpm
+
     start_app PHP_MEMORY_LIMIT=192M
 
     assert_json "$(http_get /site/index)" '.ini.memory_limit == "192M"'
 }
 
 @test "blocks the shell functions of PHP_DISABLE_FUNCTIONS in web requests, not in the CLI" {
+    only_for_flavors apache fpm
+
     start_app
 
     assert_json "$(http_get /site/index)" '.exec_available == false'
@@ -123,12 +129,16 @@ variant_extensions() {
 }
 
 @test "applies a custom PHP_DISABLE_FUNCTIONS to web requests" {
+    only_for_flavors apache fpm
+
     start_app PHP_DISABLE_FUNCTIONS=shell_exec
 
     assert_json "$(http_get /site/index)" '.exec_available == true'
 }
 
 @test "keeps the default PHP_DISABLE_FUNCTIONS when the variable is removed from the container environment" {
+    only_for_flavors apache fpm
+
     # `--env NAME` without a value removes an image variable when NAME is not set where docker runs
     unset PHP_DISABLE_FUNCTIONS
     start_app --env PHP_DISABLE_FUNCTIONS
@@ -137,6 +147,8 @@ variant_extensions() {
 }
 
 @test "starts PHP and PHP-FPM without startup warnings" {
+    only_for_flavors apache fpm
+
     run -0 run_in_image php -r 'echo "ok";'
     assert_equal ok "$output"
 

@@ -6,6 +6,8 @@
 load helpers
 
 @test "creates runtime/, web/assets/ and web/uploads/ before it runs a command" {
+    only_for_flavors apache
+
     run -0 run_app -- true
 
     assert_directory "${APP_DIR}/runtime"
@@ -14,6 +16,7 @@ load helpers
 }
 
 @test "dev and full: run composer install at startup when vendor/ is missing" {
+    only_for_flavors apache fpm
     only_for_variants dev full
 
     run -0 run_app -- true
@@ -56,7 +59,7 @@ load helpers
 @test "runs yii migrate as www-data in root mode" {
     prepare_app
 
-    run -0 run_container --user root --volume "${APP_DIR}:/var/www/app:ro,Z" SKIP_COMPOSER_INSTALL=true \
+    run -0 run_container --user root --volume "${APP_DIR}:${APP_TARGET}:ro,Z" SKIP_COMPOSER_INSTALL=true \
         YII_RUN_MIGRATIONS=true -- true
 
     assert_contains "$output" "fixture yii migrate --interactive=0 (uid 33)"

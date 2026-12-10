@@ -26,10 +26,15 @@ die() {
     exit 1
 }
 
-# Prints the directories holding PHP, its extensions, Apache, Node.js and the vendor client libraries.
+# Prints the given paths that exist (PHP, its extensions, Apache, Node.js), then the directories of the vendor client
+# libraries when present. Only the apache image has the Apache paths, and find fails on a missing starting point.
 binary_dirs() {
     local dir
-    printf '%s\n' "$@"
+    for dir in "$@"; do
+        if [[ -e "$dir" ]]; then
+            printf '%s\n' "$dir"
+        fi
+    done
     for dir in /opt/microsoft /usr/lib/oracle; do
         if [[ -d "$dir" ]]; then
             printf '%s\n' "$dir"
@@ -92,11 +97,13 @@ purge_toolchain() {
     rm -f "$auto_list"
 }
 
-# Fails when the toolchain or the PHP source is present, an ELF file has an unresolved library, or PHP reports a
-# startup problem.
+# Fails when the toolchain or the PHP source is present, an ELF file has an unresolved library, the scan missed a
+# binary PHP consists of, or PHP reports a startup problem.
 verify() {
-    local tool dirs files file magic output modules
+    local tool dirs files file magic output modules extension_dir
     local checked=0 broken=0
+    local -a required=()
+    local -A scanned=()
 
     for tool in "${TOOLCHAIN[@]}"; do
         if command -v "$tool" >/dev/null; then
@@ -109,14 +116,16 @@ verify() {
         broken=1
     fi
 
+    extension_dir="$(php-config --extension-dir)"
     mapfile -t dirs < <(binary_dirs /usr/local/bin /usr/local/sbin /usr/sbin/apache2 /usr/lib/apache2/modules \
-        "$(php-config --extension-dir)")
+        "$extension_dir")
     files="$(find "${dirs[@]}" -type f)"
     while IFS= read -r file; do
         magic=""
         LC_ALL=C IFS= read -r -n 4 magic <"$file" || true
         [[ "$magic" == $'\x7fELF' ]] || continue
         checked=$((checked + 1))
+        scanned["$file"]=1
         if ! output="$(ldd "$file" 2>&1)"; then
             [[ "$output" == *"not a dynamic executable"* ]] && continue
             printf 'ldd failed for %s:\n%s\n' "$file" "$output" >&2
@@ -129,14 +138,28 @@ verify() {
         fi
     done <<<"$files"
     printf 'Checked %d ELF files\n' "$checked"
-    [[ "$checked" -gt 10 ]] || die "Too few ELF files checked (${checked})."
+
+    # The scan must have covered the binaries PHP consists of here, however many the image holds: the PHP command
+    # line, PHP-FPM and Apache when present, and every shared extension. A scan that matched nothing fails here too.
+    required+=("$(readlink -f -- "$(command -v php)")")
+    for file in /usr/local/sbin/php-fpm /usr/sbin/apache2 "$extension_dir"/*.so; do
+        if [[ -f "$file" ]]; then
+            required+=("$file")
+        fi
+    done
+    for file in "${required[@]}"; do
+        [[ -n "${scanned[$file]:-}" ]] || die "The library check did not cover ${file:-the PHP command line}."
+    done
 
     modules="$(php -d display_startup_errors=1 -d error_reporting=-1 -m 2>&1)"
     if grep -Eq 'Warning|Fatal error|Unable to load' <<<"$modules"; then
         printf 'PHP startup problems:\n%s\n' "$modules" >&2
         broken=1
     fi
-    php-fpm -t
+    # Every image of this repository has PHP-FPM; an image built on another PHP runtime (a later flavor) may not
+    if command -v php-fpm >/dev/null; then
+        php-fpm -t
+    fi
 
     [[ "$broken" -eq 0 ]] || die "Verification failed."
 }

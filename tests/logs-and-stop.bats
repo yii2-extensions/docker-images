@@ -5,6 +5,11 @@
 
 load helpers
 
+# Every test of this file checks Apache, which only the apache flavor has.
+setup() {
+    only_for_flavors apache
+}
+
 @test "writes every request to standard output as one JSON access log line" {
     start_app
     http_get '/contract/log-marker?step=1' >/dev/null

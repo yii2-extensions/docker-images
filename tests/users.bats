@@ -5,12 +5,16 @@
 load helpers
 
 @test "runs the whole stack as www-data by default" {
+    only_for_flavors apache
+
     start_container
 
     assert_equal "$(lines 'apache2 33' 'php-fpm 33' 'supervisord 33')" "$(stack_users)"
 }
 
 @test "runs the whole stack as any --user UID:GID, which needs no account in the image" {
+    only_for_flavors apache
+
     start_container --user "${OTHER_UID}:${OTHER_UID}"
 
     run -2 docker exec "$APP" getent passwd "$OTHER_UID"
@@ -18,6 +22,8 @@ load helpers
 }
 
 @test "creates runtime/, web/assets/ and vendor/ owned by the --user in a bind-mounted project" {
+    only_for_flavors apache
+
     start_app SKIP_COMPOSER_INSTALL=false
 
     assert_owner "$(id -u)" "${APP_DIR}/runtime"
@@ -33,12 +39,16 @@ load helpers
 }
 
 @test "starts as root with --user root and runs the Apache and PHP-FPM workers as www-data" {
+    only_for_flavors apache
+
     start_container --user root
 
     assert_equal "$(lines 'apache2 0' 'apache2 33' 'php-fpm 0' 'php-fpm 33' 'supervisord 0')" "$(stack_users)"
 }
 
 @test "hands runtime/ and web/assets/ to www-data in root mode" {
+    only_for_flavors apache
+
     start_container --user root
 
     assert_equal www-data "$(docker exec "$APP" stat -c %U /var/www/app/runtime)"
@@ -46,6 +56,8 @@ load helpers
 }
 
 @test "keeps the generated private key readable by root only in root mode" {
+    only_for_flavors apache
+
     start_container --user root
 
     run -0 docker exec "$APP" test -s /run/yii2/ssl/key.pem
@@ -53,6 +65,8 @@ load helpers
 }
 
 @test "stops with the remedy when a non-root user cannot bind the configured port" {
+    only_for_flavors apache
+
     run -1 run_app --sysctl net.ipv4.ip_unprivileged_port_start=1024
 
     assert_contains "$output" "Port 80 is privileged here"
@@ -65,6 +79,8 @@ load helpers
 }
 
 @test "keeps everything under /etc/apache2 owned by root" {
+    only_for_flavors apache
+
     run -0 run_in_image find /etc/apache2 ! -user root
 
     assert_equal "" "$output" "Paths under /etc/apache2 not owned by root"

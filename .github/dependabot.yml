@@ -12,9 +12,9 @@ updates:
       github-actions:
         patterns: ["*"]
 
-  # Maintain pinned base images of the Apache flavor (the ARG-templated PHP base image is not trackable)
+  # Maintain pinned base images of the Dockerfile of every flavor (the ARG-templated PHP base image is not trackable)
   - package-ecosystem: "docker"
-    directory: "/src/flavor/apache"
+    directory: "/src"
     schedule:
       interval: "daily"
     cooldown:

@@ -1,7 +1,7 @@
 # Validate a Docker environment
 
 Validate the image stack separately from the application. The portable helper checks Apache, PHP-FPM and filesystem
-behavior; it does not install Yii, connect to a database or replace application tests.
+behavior of the `apache` flavor; it does not install Yii, connect to a database or replace application tests.
 
 This Docker-only package has no Composer or PHP test suite. Its image contract tests in `tests/` state what the images
 guarantee, one behavior per test, and CI runs them on every image before anything is published. CI also runs the shared
@@ -79,13 +79,25 @@ as statements.
 Requirements: Bash, Docker with a local rootful Linux daemon without user-namespace remapping (Docker Engine 25 or newer
 for the health start interval), curl, jq and bats-core 1.5 or newer (package `bats` on Debian, Ubuntu and Arch Linux,
 `bats-core` on Homebrew). Run them as a non-root user: they compare the owners of the files a container creates in a
-bind-mounted project with that user. The image must exist locally; nothing is pulled, pushed or published.
+bind-mounted project with that user. The image must exist locally; nothing is pushed or published, and the only image
+pulled is the web server that the tests of an `fpm` image put in front of it, `nginx/nginx-unprivileged` pinned by
+digest in `tests/run.sh`, when it is not local yet (`CONTRACT_WEB_IMAGE` selects another).
 
 Build an image and run the whole suite against it:
 
 ```bash
 docker buildx bake image-8-5-dev --load
 bash tests/run.sh ghcr.io/yii2-extensions/apache:8.5-debian-dev
+```
+
+The same suite tests every flavor. `tests/run.sh` reads the flavor from the image's `io.github.yii2-extensions.flavor`
+label (an image without it is an `apache` image of a release before the flavors) and every test that does not apply to
+it is reported as skipped, as for the variants:
+
+```bash
+docker buildx bake image-fpm-8-5-dev image-cli-8-5-dev --load
+bash tests/run.sh ghcr.io/yii2-extensions/fpm:8.5-debian-dev
+bash tests/run.sh ghcr.io/yii2-extensions/cli:8.5-debian-dev
 ```
 
 Run one file, or the tests whose name matches a pattern:
@@ -96,21 +108,35 @@ bash tests/run.sh ghcr.io/yii2-extensions/apache:8.5-debian-dev --filter 'HTTP/2
 ```
 
 A published image works the same way once pulled, for example `ghcr.io/yii2-extensions/apache:8.5-debian-prod`. The
-variant and the PHP version come from the image labels; `tests/run.sh` documents the variables that override them. A run
-takes about four minutes per image. The test in `extending.bats` that builds a derived image downloads Debian packages
-and the PHP source, so it needs network access.
+flavor, the variant and the PHP version come from the image labels; `tests/run.sh` documents the variables that override
+them. A run takes four to seven minutes per `apache` image, about four per `fpm` image and two per `cli` image. The test
+in `extending.bats` that builds a derived image downloads Debian packages and the PHP source, so it needs network
+access.
+
+The tests of an `fpm` image put a web tier in front of it: the helpers start the image on a network of their own and an
+nginx container on that network with
+[`tests/fpm/nginx.conf`](https://github.com/yii2-extensions/docker-images/blob/main/tests/fpm/nginx.conf), the server
+block of the nginx runtime layer of the starter, which serves the mounted application's public directory and passes the
+entry script to PHP-FPM on port 9000. The tests then talk HTTP to nginx, as a user would, and
+[`tests/fpm/fastcgi.php`](https://github.com/yii2-extensions/docker-images/blob/main/tests/fpm/fastcgi.php) asks PHP-FPM
+directly for the pages nginx does not route.
 
 The output has one line per test: `ok`, `not ok`, or `ok ... # skip` with the reason for a test that does not apply to
-the variant or is a [known failure](#known-failures). Below a failing test bats prints the failing line, what was
-expected and what was observed, and the last log lines of each container the test started. Every container and derived
-image is named `image-contract-<run id>-...` and removed after its test; no other Docker resource is touched, apart from
-the build cache that the derived build leaves, as any build does.
+the flavor or the variant or is a [known failure](#known-failures). Below a failing test bats prints the failing line,
+what was expected and what was observed, and the last log lines of each container the test started. Every container,
+network and derived image is named `image-contract-<run id>-...` and removed after its test; no other Docker resource is
+touched, apart from the build cache that the derived build leaves, as any build does.
 
-In CI, the build workflow builds every PHP version on `linux/amd64` and `linux/arm64`, loads the images on the runner
-and runs the suite against each variant; a failing test fails the build. The release workflow pushes each image by
-digest with its SBOM and provenance attestations, pulls that digest and runs the suite against it, and pushes manifest
-lists by digest only from the digests that passed; it fails when a planned or pushed manifest list holds any image or
-attestation other than those of the tested digests. It then signs those manifest lists (see
+In CI, the build workflow builds every PHP version on `linux/amd64` and `linux/arm64`, one job per version and
+architecture that builds the images of every flavor together (they share their extension stages), loads them on the
+runner and runs the suite against each flavor and variant; a failing test fails the build. The exception is an
+experimental PHP version, a release candidate such as 8.6 today: its jobs may fail without failing the workflow
+(`continue-on-error` in `bake.yml`) and its images are never published, so a passing workflow says nothing about its
+tests; read its jobs. Each run receives the flavor, PHP version and variant of its bake target, and the label tests
+compare them with the image's labels. The release workflow pushes each image by digest, into the package of its flavor,
+with its SBOM and provenance attestations, pulls that digest and runs the suite against it, and pushes manifest lists by
+digest only from the digests that passed; it fails when a planned or pushed manifest list holds any image or attestation
+other than those of the tested digests of its own target. It then signs those manifest lists (see
 [Verify an image](../README.md#verify-an-image)) and only then moves the tags to them, so no tag points to an unsigned
 list. bats-core is checked out at a pinned commit; the scripts are `.github/scripts/bake-test.sh`,
 `.github/scripts/bake-merge.sh`, `.github/scripts/release-sign.sh` and `.github/scripts/release-tag.sh`.
@@ -118,6 +144,8 @@ list. bats-core is checked out at a pinned commit; the scripts are `.github/scri
 ### What each test checks
 
 #### `serving.bats`: serving the application over HTTP and HTTPS
+
+Every test of this file applies to the `apache` flavor only.
 
 | Test                                                                                          | Guarantee                                                                         |
 | --------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------- |
@@ -138,6 +166,8 @@ list. bats-core is checked out at a pinned commit; the scripts are `.github/scri
 
 #### `health.bats`: health checks
 
+Every test of this file applies to the `apache` flavor only; `fpm.bats` checks the health check of `fpm`.
+
 | Test                                                                                                       | Guarantee                                                 |
 | ---------------------------------------------------------------------------------------------------------- | --------------------------------------------------------- |
 | reports healthy to Docker once Apache and PHP-FPM answer                                                   | [Health checks][]                                         |
@@ -152,71 +182,74 @@ list. bats-core is checked out at a pinned commit; the scripts are `.github/scri
 
 #### `users.bats`: users, privileges and file ownership
 
-| Test                                                                                    | Guarantee                                                                      |
-| --------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------ |
-| runs the whole stack as www-data by default                                             | [Users and privileges][]                                                       |
-| runs the whole stack as any --user UID:GID, which needs no account in the image         | [Users and privileges][]                                                       |
-| creates runtime/, web/assets/ and vendor/ owned by the --user in a bind-mounted project | [Quick start](../README.md#quick-start)                                        |
-| names the remedy when the --user cannot write the application directory                 | [Users and privileges][]                                                       |
-| starts as root with --user root and runs the Apache and PHP-FPM workers as www-data     | [Users and privileges][]                                                       |
-| hands runtime/ and web/assets/ to www-data in root mode                                 | [Startup sequence][]                                                           |
-| keeps the generated private key readable by root only in root mode                      | [Users and privileges][]                                                       |
-| stops with the remedy when a non-root user cannot bind the configured port              | [Users and privileges][]                                                       |
-| ships without sudo or gosu                                                              | [Upgrading from v1][] ("No `sudo`, `gosu`")                                    |
-| keeps everything under /etc/apache2 owned by root                                       | [Upgrading from v1][] ("`/etc/apache2` and `/etc/apache2/ssl` belong to root") |
+| Test                                                                                    | Guarantee                                                                      | Flavors  |
+| --------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------ | -------- |
+| runs the whole stack as www-data by default                                             | [Users and privileges][]                                                       | `apache` |
+| runs the whole stack as any --user UID:GID, which needs no account in the image         | [Users and privileges][]                                                       | `apache` |
+| creates runtime/, web/assets/ and vendor/ owned by the --user in a bind-mounted project | [Quick start](../README.md#quick-start)                                        | `apache` |
+| names the remedy when the --user cannot write the application directory                 | [Users and privileges][]                                                       | all      |
+| starts as root with --user root and runs the Apache and PHP-FPM workers as www-data     | [Users and privileges][]                                                       | `apache` |
+| hands runtime/ and web/assets/ to www-data in root mode                                 | [Startup sequence][]                                                           | `apache` |
+| keeps the generated private key readable by root only in root mode                      | [Users and privileges][]                                                       | `apache` |
+| stops with the remedy when a non-root user cannot bind the configured port              | [Users and privileges][]                                                       | `apache` |
+| ships without sudo or gosu                                                              | [Upgrading from v1][] ("No `sudo`, `gosu`")                                    | all      |
+| keeps everything under /etc/apache2 owned by root                                       | [Upgrading from v1][] ("`/etc/apache2` and `/etc/apache2/ssl` belong to root") | `apache` |
 
 #### `startup.bats`: startup preparation
 
-| Test                                                                                                    | Guarantee                                               |
-| ------------------------------------------------------------------------------------------------------- | ------------------------------------------------------- |
-| creates runtime/, web/assets/ and web/uploads/ before it runs a command                                 | [Startup sequence][], [Composer and console commands][] |
-| dev and full: run composer install at startup when vendor/ is missing                                   | [Composer][], [Quick start](../README.md#quick-start)   |
-| prod: skips composer install at startup unless SKIP_COMPOSER_INSTALL is false                           | [Variants][], [Composer][]                              |
-| continues after a failed composer install unless FAIL_ON_COMPOSER_ERROR is true                         | [Composer][], [Upgrading from v1][]                     |
-| runs no migrations unless YII_RUN_MIGRATIONS is true                                                    | [Yii migrations][]                                      |
-| runs yii migrate as the container user when YII_RUN_MIGRATIONS is true                                  | [Yii migrations][]                                      |
-| runs yii migrate as www-data in root mode                                                               | [Yii migrations][]                                      |
-| stops when a migration fails, because FAIL_ON_MIGRATION_ERROR defaults to true                          | [Yii migrations][], [Upgrading from v1][]               |
-| waits for a DB\_\*\_HOST service and continues after the timeout unless FAIL_ON_SERVICE_TIMEOUT is true | [Service wait][]                                        |
+| Test                                                                                                    | Guarantee                                               | Flavors         |
+| ------------------------------------------------------------------------------------------------------- | ------------------------------------------------------- | --------------- |
+| creates runtime/, web/assets/ and web/uploads/ before it runs a command                                 | [Startup sequence][], [Composer and console commands][] | `apache`        |
+| dev and full: run composer install at startup when vendor/ is missing                                   | [Composer][], [Quick start](../README.md#quick-start)   | `apache`, `fpm` |
+| prod: skips composer install at startup unless SKIP_COMPOSER_INSTALL is false                           | [Variants][], [Composer][]                              | all             |
+| continues after a failed composer install unless FAIL_ON_COMPOSER_ERROR is true                         | [Composer][], [Upgrading from v1][]                     | all             |
+| runs no migrations unless YII_RUN_MIGRATIONS is true                                                    | [Yii migrations][]                                      | all             |
+| runs yii migrate as the container user when YII_RUN_MIGRATIONS is true                                  | [Yii migrations][]                                      | all             |
+| runs yii migrate as www-data in root mode                                                               | [Yii migrations][]                                      | all             |
+| stops when a migration fails, because FAIL_ON_MIGRATION_ERROR defaults to true                          | [Yii migrations][], [Upgrading from v1][]               | all             |
+| waits for a DB\_\*\_HOST service and continues after the timeout unless FAIL_ON_SERVICE_TIMEOUT is true | [Service wait][]                                        | all             |
 
 #### `application.bats`: the application directory
 
-| Test                                                                                                                 | Guarantee                                                                         |
-| -------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------- |
-| serves the application from APP_PUBLIC_DIR under APP_BASE_DIR, with its published assets                             | [Application directory][], [Configuration][]                                      |
-| serves the application from APP_PUBLIC_DIR under APP_BASE_DIR as www-data by default                                 | [Application directory][]                                                         |
-| prepares APP_BASE_DIR as the --user: runtime/, assets/ and uploads/ of APP_PUBLIC_DIR, Composer, migrations          | [Application directory][], [Startup sequence][], [Composer][], [Yii migrations][] |
-| prepares APP_BASE_DIR as www-data by default: runtime/, assets/ and uploads/ of APP_PUBLIC_DIR, Composer, migrations | [Application directory][], [Startup sequence][], [Composer][], [Yii migrations][] |
-| keeps /var/www/app and web/ when APP_BASE_DIR and APP_PUBLIC_DIR are removed from the container environment          | [Application directory][] (accepted values)                                       |
-| serves APACHE_DOCUMENT_ROOT instead of APP_PUBLIC_DIR when it is set to another directory                            | [Application directory][] (document root), [Apache and HTTPS][]                   |
-| refuses to start when APP_BASE_DIR is not an absolute path, and names the remedy                                     | [Application directory][] (accepted values)                                       |
-| refuses to start when APP_PUBLIC_DIR leads outside APP_BASE_DIR, and names the remedy                                | [Application directory][] (accepted values)                                       |
-| serves an application whose paths use dots, underscores, hyphens and a nested public directory                       | [Application directory][] (accepted values)                                       |
-| refuses to start when APP_BASE_DIR or APP_PUBLIC_DIR has a character other than letters, digits, . \_ - and /        | [Application directory][] (accepted values)                                       |
+| Test                                                                                                                 | Guarantee                                                                         | Flavors      |
+| -------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------- | ------------ |
+| serves the application from APP_PUBLIC_DIR under APP_BASE_DIR, with its published assets                             | [Application directory][], [Configuration][]                                      | `apache`     |
+| serves the application from APP_PUBLIC_DIR under APP_BASE_DIR as www-data by default                                 | [Application directory][]                                                         | `apache`     |
+| prepares APP_BASE_DIR as the --user: runtime/, assets/ and uploads/ of APP_PUBLIC_DIR, Composer, migrations          | [Application directory][], [Startup sequence][], [Composer][], [Yii migrations][] | all          |
+| prepares APP_BASE_DIR as www-data by default: runtime/, assets/ and uploads/ of APP_PUBLIC_DIR, Composer, migrations | [Application directory][], [Startup sequence][], [Composer][], [Yii migrations][] | all          |
+| keeps /var/www/app and web/ when APP_BASE_DIR and APP_PUBLIC_DIR are removed from the container environment          | [Application directory][] (accepted values)                                       | `apache`     |
+| keeps /app and public/ when APP_BASE_DIR and APP_PUBLIC_DIR are removed from the container environment               | [Application directory][] (accepted values)                                       | `fpm`, `cli` |
+| serves APACHE_DOCUMENT_ROOT instead of APP_PUBLIC_DIR when it is set to another directory                            | [Application directory][] (document root), [Apache and HTTPS][]                   | `apache`     |
+| refuses to start when APP_BASE_DIR is not an absolute path, and names the remedy                                     | [Application directory][] (accepted values)                                       | all          |
+| refuses to start when APP_PUBLIC_DIR leads outside APP_BASE_DIR, and names the remedy                                | [Application directory][] (accepted values)                                       | all          |
+| serves an application whose paths use dots, underscores, hyphens and a nested public directory                       | [Application directory][] (accepted values)                                       | `apache`     |
+| refuses to start when APP_BASE_DIR or APP_PUBLIC_DIR has a character other than letters, digits, . \_ - and /        | [Application directory][] (accepted values)                                       | all          |
 
 #### `php.bats`: PHP and the tools of each variant
 
-| Test                                                                                                        | Guarantee                                                             |
-| ----------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------- |
-| runs the PHP version the image is built for                                                                 | [Tags](../README.md#tags)                                             |
-| loads every PHP extension of its variant                                                                    | [Variants][]                                                          |
-| prod: does not load Xdebug                                                                                  | [Variants][]                                                          |
-| prod: compiles assert() calls out, so they cost nothing and never fail a request                            | [Variants][]                                                          |
-| dev and full: execute assert() calls and throw AssertionError when one fails                                | [Variants][]                                                          |
-| prod: serves requests without OPcache timestamp checks, with the tracing JIT and HTTPS-only session cookies | [Variants][]                                                          |
-| dev and full: serve requests with OPcache revalidating every file and the JIT disabled                      | [Variants][]                                                          |
-| reads and writes PNG, JPEG, WebP and GIF with Imagick, and ships without Ghostscript                        | [Extending the image][] (Ghostscript is not included)                 |
-| applies PHP_MEMORY_LIMIT to web requests                                                                    | [Configuration][], [PHP][]                                            |
-| blocks the shell functions of PHP_DISABLE_FUNCTIONS in web requests, not in the CLI                         | [PHP][]                                                               |
-| applies a custom PHP_DISABLE_FUNCTIONS to web requests                                                      | [PHP][]                                                               |
-| keeps the default PHP_DISABLE_FUNCTIONS when the variable is removed from the container environment         | [PHP][]                                                               |
-| starts PHP and PHP-FPM without startup warnings                                                             | Intended; derived images get the same check ([Extending the image][]) |
-| includes Composer                                                                                           | [Variants][]                                                          |
-| dev and full: include Node.js 24 and npm                                                                    | [Variants][]                                                          |
-| prod: ships without Node.js and npm                                                                         | [Variants][], [Upgrading from v1][]                                   |
-| ships without a compiler toolchain or the PHP source                                                        | [Extending the image][]                                               |
+| Test                                                                                                        | Guarantee                                                             | Flavors         |
+| ----------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------- | --------------- |
+| runs the PHP version the image is built for                                                                 | [Tags](../README.md#tags)                                             | all             |
+| loads every PHP extension of its variant                                                                    | [Variants][]                                                          | all             |
+| prod: does not load Xdebug                                                                                  | [Variants][]                                                          | all             |
+| prod: compiles assert() calls out, so they cost nothing and never fail a request                            | [Variants][]                                                          | all             |
+| dev and full: execute assert() calls and throw AssertionError when one fails                                | [Variants][]                                                          | all             |
+| prod: serves requests without OPcache timestamp checks, with the tracing JIT and HTTPS-only session cookies | [Variants][]                                                          | `apache`, `fpm` |
+| dev and full: serve requests with OPcache revalidating every file and the JIT disabled                      | [Variants][]                                                          | `apache`, `fpm` |
+| reads and writes PNG, JPEG, WebP and GIF with Imagick, and ships without Ghostscript                        | [Extending the image][] (Ghostscript is not included)                 | all             |
+| applies PHP_MEMORY_LIMIT to web requests                                                                    | [Configuration][], [PHP][]                                            | `apache`, `fpm` |
+| blocks the shell functions of PHP_DISABLE_FUNCTIONS in web requests, not in the CLI                         | [PHP][]                                                               | `apache`, `fpm` |
+| applies a custom PHP_DISABLE_FUNCTIONS to web requests                                                      | [PHP][]                                                               | `apache`, `fpm` |
+| keeps the default PHP_DISABLE_FUNCTIONS when the variable is removed from the container environment         | [PHP][]                                                               | `apache`, `fpm` |
+| starts PHP and PHP-FPM without startup warnings                                                             | Intended; derived images get the same check ([Extending the image][]) | `apache`, `fpm` |
+| includes Composer                                                                                           | [Variants][]                                                          | all             |
+| dev and full: include Node.js 24 and npm                                                                    | [Variants][]                                                          | all             |
+| prod: ships without Node.js and npm                                                                         | [Variants][], [Upgrading from v1][]                                   | all             |
+| ships without a compiler toolchain or the PHP source                                                        | [Extending the image][]                                               | all             |
 
 #### `responses.bats`: responses pass through as the application sends them
+
+Every test of this file applies to the `apache` flavor only.
 
 | Test                                                                                  | Guarantee                                                  |
 | ------------------------------------------------------------------------------------- | ---------------------------------------------------------- |
@@ -228,6 +261,9 @@ list. bats-core is checked out at a pinned commit; the scripts are `.github/scri
 | serves static CSS with a cache lifetime of one year                                   | [Apache and HTTPS][] (static cache lifetimes)              |
 
 #### `logs-and-stop.bats`: logs and stopping
+
+Every test of this file applies to the `apache` flavor only; `fpm.bats` and `cli.bats` check the logs and the stop of
+the other flavors.
 
 | Test                                                                                             | Guarantee                                                                 |
 | ------------------------------------------------------------------------------------------------ | ------------------------------------------------------------------------- |
@@ -242,12 +278,16 @@ list. bats-core is checked out at a pinned commit; the scripts are `.github/scri
 
 #### `extending.bats`: extending the image
 
+Every test of this file applies to every flavor.
+
 | Test                                                                                    | Guarantee               |
 | --------------------------------------------------------------------------------------- | ----------------------- |
 | install-extensions adds an extension in a derived image and removes the toolchain again | [Extending the image][] |
 | install-extensions refuses to run without root and says what to add to the Dockerfile   | [Extending the image][] |
 
 #### `hooks.bats`: startup hooks of derived images
+
+Every test of this file applies to every flavor.
 
 | Test                                                                                                         | Guarantee                                  |
 | ------------------------------------------------------------------------------------------------------------ | ------------------------------------------ |
@@ -262,16 +302,67 @@ list. bats-core is checked out at a pinned commit; the scripts are `.github/scri
 
 #### `labels.bats`: image labels
 
-| Test                                                                                                          | Guarantee        |
-| ------------------------------------------------------------------------------------------------------------- | ---------------- |
-| carries the OCI title, description, source, documentation, licenses, vendor, version and base image labels    | [Image labels][] |
-| names its PHP version and variant under the io.github.yii2-extensions namespace and under the earlier keys    | [Image labels][] |
-| names its Apache and Debian versions under the io.github.yii2-extensions namespace and under the earlier keys | [Image labels][] |
+| Test                                                                                                          | Guarantee        | Flavors  |
+| ------------------------------------------------------------------------------------------------------------- | ---------------- | -------- |
+| carries the OCI title, description, source, documentation, licenses, vendor, version and base image labels    | [Image labels][] | all      |
+| names its PHP version and variant under the io.github.yii2-extensions namespace and under the earlier keys    | [Image labels][] | `apache` |
+| names its Apache and Debian versions under the io.github.yii2-extensions namespace and under the earlier keys | [Image labels][] | `apache` |
+| names its flavor, PHP version, variant and Debian version under the io.github.yii2-extensions namespace       | [Image labels][] | all      |
+
+#### `fpm.bats`: the `fpm` flavor behind a web server
+
+Every test of this file applies to the `fpm` flavor only.
+
+| Test                                                                                                                | Guarantee                                                                          |
+| ------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------- |
+| serves the application from /app/public to a web server in another container, through FastCGI on port 9000          | [Flavors][], [PHP-FPM behind nginx][]                                              |
+| passes YII_ENV and YII_DEBUG of the container to PHP                                                                | [PHP-FPM pool][] (`clear_env = no`)                                                |
+| reports healthy to Docker once PHP-FPM answers its ping page over FastCGI                                           | [Health checks][], [PHP-FPM health check][]                                        |
+| reports healthy to Docker within three seconds of answering, because it probes every second while starting          | [Health checks][] (start interval)                                                 |
+| fails the healthcheck, and says why, when PHP-FPM does not run                                                      | [PHP-FPM health check][]                                                           |
+| answers the ping page to FastCGI clients, and the status page only when ENABLE_FPM_STATUS is true                   | [PHP-FPM status][]                                                                 |
+| refuses to start when PHP_FPM_PING_PATH is empty or not an absolute URL path, and names the remedy                  | [PHP-FPM health check][]                                                           |
+| accepts a PHP_FPM_PING_PATH of up to 1024 characters for the health check, and refuses a longer one                 | [PHP-FPM health check][]                                                           |
+| runs PHP-FPM as www-data by default, and as any --user UID:GID, which needs no account in the image                 | [Users and privileges][]                                                           |
+| starts as root with --user root and runs the PHP-FPM workers as www-data                                            | [Users and privileges][]                                                           |
+| creates runtime/, public/assets/, public/uploads/ and vendor/ owned by the --user in a project bind-mounted at /app | [PHP-FPM behind nginx][], [Startup sequence][], [Composer][]                       |
+| hands runtime/ and public/assets/ to www-data in root mode                                                          | [Startup sequence][]                                                               |
+| serves an application moved with APP_BASE_DIR and a nested APP_PUBLIC_DIR, and prepares it there                    | [Application directory][]                                                          |
+| writes the request log of PHP-FPM to standard error, without the health check's requests                            | [PHP-FPM behind a web server][], [PHP-FPM pool][]                                  |
+| writes the PHP errors of web requests to standard error                                                             | [PHP][] (`PHP_ERROR_LOG`, `PHP_ERROR_REPORTING`); [known failure](#known-failures) |
+| runs the startup hooks of /etc/entrypoint.d without arguments before PHP-FPM starts                                 | [Startup hooks][]                                                                  |
+| declares SIGQUIT, on which PHP-FPM lets the requests in flight finish, as its stop signal                           | [Stopping][] (`fpm`)                                                               |
+| stops cleanly within the 10-second grace period of docker stop                                                      | [Stopping][] (`fpm`), README [Stopping](../README.md#stopping)                     |
+| lets a request in flight finish before it stops, within the grace period, in each privilege mode                    | [Stopping][] (`fpm`), README [Stopping](../README.md#stopping)                     |
+| stops within the grace period when a request outlasts PHP_FPM_PROCESS_CONTROL_TIMEOUT                               | [Stopping][] (`fpm`)                                                               |
+| refuses to start when PHP_FPM_PROCESS_CONTROL_TIMEOUT is not a number of seconds, and names the remedy              | [Stopping][] (`fpm`)                                                               |
+
+#### `cli.bats`: the `cli` flavor and its commands
+
+Every test of this file applies to the `cli` flavor only.
+
+| Test                                                                                                       | Guarantee                                                                 |
+| ---------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------- |
+| runs the command given to docker run in /app and exits with its exit status                                | [Console commands and queue workers][]                                    |
+| keeps standard output for the command, its own startup messages go to standard error                       | [Console commands and queue workers][], [Startup hooks][]                 |
+| runs ./yii commands of the application as the container user                                               | [Console commands and queue workers][], [Composer and console commands][] |
+| starts the interactive PHP shell by default, which ends at once without a terminal                         | [Console commands and queue workers][], [Composer and console commands][] |
+| runs the command as www-data by default, as any --user UID:GID, and as root with --user root               | [Users and privileges][]                                                  |
+| creates runtime/, public/assets/ and public/uploads/ owned by the --user in a project bind-mounted at /app | [Startup sequence][], [Application directory][]                           |
+| runs no composer install at startup in any variant unless SKIP_COMPOSER_INSTALL is false                   | [Composer][], [Configuration][]                                           |
+| keeps every PHP function available to commands, whatever PHP_DISABLE_FUNCTIONS says                        | [PHP][]                                                                   |
+| runs the command under tini, the container's main process, and declares SIGTERM as its stop signal         | [Stopping][] (`cli`), [Health checks][] (`cli`)                           |
+| ends a long-running command on docker stop at once, passing SIGTERM on to it                               | [Stopping][] (`cli`), README [Stopping](../README.md#stopping)            |
+| lets a command that handles SIGTERM, such as a queue worker, finish its work and exit with its own status  | [Stopping][] (`cli`), [Console commands and queue workers][]              |
 
 ### Known failures
 
-None at the moment. A test that shows the image does not meet a documented behavior is marked with `known_failure` and
-listed here with what was observed, until the image is fixed.
+A test that shows the image does not meet a documented behavior is marked with `known_failure` and listed here with what
+was observed, until the image is fixed.
+
+| Test                                                                 | Observed                                                                                                                                                                                                                                                                                                                                 |
+| -------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| writes the PHP errors of web requests to standard error (`fpm.bats`) | The pool sets `php_admin_value[error_reporting] = ${PHP_ERROR_REPORTING}`; PHP-FPM passes the text `E_ALL & ~E_DEPRECATED` to PHP unevaluated, which reads it as `0`, so `error_reporting()` is `0` in web requests and no error is logged. The `apache` flavor has the same pool and the same defect; it has no test of its own for it. |
 
 ### Write a test
 
@@ -281,11 +372,16 @@ listed here with what was observed, until the image is fixed.
   until it is ready; `start_container` starts the image as it is; `run_app` and `run_container` run a one-off command or
   a startup that must fail; `run_in_image` runs one command without the entrypoint. Arguments of the form `NAME=value`
   are container environment variables, anything else goes to `docker run`.
-- The fixture is mounted at `/var/www/app`; `APP_TARGET=/app start_app APP_BASE_DIR=/app` mounts it elsewhere.
-  `share_app` makes the copy writable for the image's own `www-data`, and the test cleanup hands what it created back.
+- The fixture is mounted at the image's default application directory (`APP_TARGET`: `/var/www/app` for `apache`, `/app`
+  otherwise), with its public directory named after the image's default (`APP_PUBLIC`: `web/` for `apache`, `public/`
+  otherwise); `APP_TARGET=/app start_app APP_BASE_DIR=/app` mounts it elsewhere. `share_app` makes the copy writable for
+  the image's own `www-data`, and the test cleanup hands what it created back.
+- For an `fpm` image, `start_app` and `start_container` also start the nginx web tier on a network of the test and set
+  `HTTP_URL` to it, so the request helpers work the same for both web flavors.
 - `start_slow_request` sends a slow request and returns once PHP runs it (the fixture's marker, not a fixed wait);
   `finish_slow_request` collects its answer, and `stop_during_slow_request` stops the container in between.
-- Use `only_for_variants prod` (or `dev full`) for a behavior of some variants only.
+- Use `only_for_variants prod` (or `dev full`) for a behavior of some variants only, and `only_for_flavors apache` (or
+  `apache fpm`) for a behavior of some flavors only; a file whose every test belongs to one flavor calls it in `setup`.
 - When a test shows that the image does not meet a documented behavior, report the defect and mark the test with
   `known_failure "reason"` until the image is fixed; it is then reported as skipped with that reason.
 
@@ -296,14 +392,55 @@ shaped like a Yii one, without dependencies, so Composer runs offline:
 
 - `composer.json`: an empty project.
 - `web/index.php` and `web/.htaccess`: the front controller and its rewrite rules. It answers every routed request with
-  JSON describing the request, the user that ran it and the effective PHP settings.
+  JSON describing the request, the user that ran it, `YII_ENV`, `YII_DEBUG` and the effective PHP settings; it runs
+  `slow.php` for `/slow`, for a web server that executes the entry script only, and raises a PHP warning with
+  `?warn=NAME`. The tests of the `fpm` and `cli` flavors rename `web/` to `public/`.
 - `web/responses.php`: answers with an application error, cookies or its own Content-Security-Policy on request, for the
   checks that Apache passes them through.
 - `web/slow.php`: answers after `?seconds=` (three by default) of sleeping, or of computing with `?busy=1`, which a
   signal cannot cut short; with `?marker=NAME` it first creates `/tmp/NAME.started`. It serves the checks that a request
   in flight finishes when the container or PHP-FPM stops.
+- `fpm/nginx.conf` and `fpm/fastcgi.php`, next to the fixture: the web tier of the `fpm` tests and a FastCGI client for
+  the pages it does not route.
 - `yii`: a stand-in for the Yii console script that prints the command it received and the user that ran it, and fails
   when `FIXTURE_MIGRATION_FAILS=1`.
+
+## Registry cleanup
+
+Every weekly rebuild leaves the previous digests of the rolling tags behind in each package. The `cleanup.yml` workflow
+runs on Tuesdays, a day after the rebuild, and by hand, and handles every image repository of `docker-bake.hcl`, one
+package per flavor (`.github/scripts/registry-cleanup.sh`).
+
+- **Kept, whatever their age:** every tagged version (rolling tags, frozen `-vX.Y.Z` tags, `latest`, and the registry
+  build cache tags `buildcache-<php>-<arch>` of the `apache` package) and everything it reaches by digest: the platform
+  image and attestation manifests of a manifest list, the entries of a nested index, and its signatures, both cosign
+  bundles that name it as their `subject` and the index under its referrers fallback tag `sha256-<hex>`, which GHCR uses
+  as it has no referrers API. Frozen tags are never removed, so every release stays pullable.
+- **Kept while young:** every version last updated within 14 days, with everything it reaches the same way. This
+  protects a release in progress or being re-run (its lists are pushed by digest and tagged only after signing) and a
+  recent digest someone pinned.
+- **Removed:** every other version: the earlier digests of the rolling tags with their platform manifests, attestations
+  and signatures, the per-platform indexes that CI pushes by digest before the merge (the published list copies their
+  entries, not the indexes) and superseded build cache manifests. A digest that a rolling tag left can go at the first
+  run after the tag moved when it was pushed more than 14 days before; pin the digest of a frozen tag for a fixed image.
+- **Fails closed:** a package whose versions or manifests cannot all be read, or without any live tag, is left untouched
+  and the run fails. A package the API does not find is reported with a warning: it is not published yet, or this
+  repository's token cannot see it (GitHub answers 404 to both).
+
+The workflow is a dry run: its `Plan` job lists, per package, the versions it would delete in the job summary (at most
+500 rows per package; the job log lists all), with `packages: read`. Deletion is the `Delete` job, which does not run
+while the `if:` line of that job in `.github/workflows/cleanup.yml` starts with `false &&`; remove `false &&` to switch
+it on. It then runs from `main` only, on schedule and on manual runs started with dry-run unchecked, after a `Plan` job
+that succeeded, with `packages: write`, and computes the list again before deleting. Every package needs this repository
+in its "Manage Actions access" with the Admin role, which GitHub gives by default to the repository whose workflow
+published the package. GitHub describes deletion through the REST API from a workflow as a public preview, and refuses
+to delete a version of a public package downloaded more than 5,000 times; the run then stops with the API's error.
+
+Before switching it on, read the summaries of a few weekly runs: no package may be left untouched or not found, the
+count of versions reached by a live tag must grow with the tags (never zero), no listed version may carry a tag other
+than `sha256-<hex>`, the build cache tags must not be listed, and a listed list digest, checked with
+`docker buildx imagetools inspect`, must be one that no tag points to any more. Note how long the `Plan` job took: the
+first run reads every manifest of every package.
 
 ## Run an isolated image check
 
@@ -314,6 +451,9 @@ docker pull ghcr.io/yii2-extensions/apache:8.5-debian-dev-v2.0.0
 bash skills/yii2-docker-environment/scripts/validate.sh \
     ghcr.io/yii2-extensions/apache:8.5-debian-dev-v2.0.0
 ```
+
+The helper checks the `apache` flavor and refuses an image of another flavor before it creates anything; use the image
+contract tests for the `fpm` and `cli` flavors.
 
 Requirements: Bash, Docker with a reachable local rootful Linux daemon without user-namespace remapping, curl, Python 3,
 and a non-root host user. The image must already exist locally. Rootless Docker and `userns-remap` change
@@ -372,12 +512,19 @@ installation and activation checks.
 [Composer]: configuration.md#composer
 [Composer and console commands]: examples.md#composer-and-console-commands
 [Configuration]: ../README.md#configuration
+[Console commands and queue workers]: ../README.md#console-commands-and-queue-workers
+[Flavors]: ../README.md#flavors
 [Extending the image]: ../README.md#extending-the-image
 [Health checks]: ../README.md#health-checks
 [Health endpoints]: configuration.md#health-endpoints
 [Image labels]: ../README.md#image-labels
 [Match the document root]: installation.md#match-the-document-root
 [PHP]: configuration.md#php
+[PHP-FPM behind a web server]: examples.md#php-fpm-behind-a-web-server
+[PHP-FPM behind nginx]: ../README.md#php-fpm-behind-nginx
+[PHP-FPM health check]: configuration.md#php-fpm-health-check
+[PHP-FPM pool]: configuration.md#php-fpm-pool
+[PHP-FPM status]: configuration.md#php-fpm-status
 [Service wait]: configuration.md#service-wait
 [Startup hooks]: configuration.md#startup-hooks
 [Startup sequence]: configuration.md#startup-sequence

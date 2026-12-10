@@ -5,6 +5,11 @@
 
 load helpers
 
+# Every test of this file checks Apache, which only the apache flavor has.
+setup() {
+    only_for_flavors apache
+}
+
 @test "passes an application error status and its body through unchanged" {
     start_app
 

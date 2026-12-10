@@ -1,6 +1,7 @@
 # Build context allowlist: only the files the Dockerfile copies or mounts.
 *
 !src/etc/
+!src/flavor/
 !src/script/
 !src/supervisor/
 !src/apache/

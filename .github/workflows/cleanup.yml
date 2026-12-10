@@ -1,0 +1,106 @@
+---
+on:
+  # Every Tuesday, a day after the weekly rebuild of release.yml (Mondays at 04:23 UTC) moved the rolling tags.
+  schedule:
+    - cron: "41 5 * * 2"
+
+  workflow_dispatch:
+    inputs:
+      dry-run:
+        description: List what would be deleted without deleting it (deletion also needs the switch of the delete job).
+        default: true
+        required: false
+        type: boolean
+
+name: cleanup
+
+permissions:
+  contents: read
+
+# Its own group: in the release group, a queued cleanup would cancel a release waiting there. A release in progress is
+# safe without it: what it pushed is younger than 14 days, and so kept with everything it references.
+concurrency:
+  group: cleanup
+  cancel-in-progress: false
+
+# Removes the package versions of every image repository of docker-bake.hcl (one package per flavor) that no live tag
+# reaches and that were last updated more than 14 days ago: the earlier digests of the rolling tags with their platform
+# manifests, attestations and signatures, the per-platform indexes of past runs and superseded build cache manifests.
+# Frozen tags (-vX.Y.Z), every other tag, the build cache tags and everything they reach by digest, signatures
+# included, are kept for ever. The 14 days also cover a release being re-run: its lists are pushed by digest a day or
+# less before its tag job and its artifacts live one day. Rules: .github/scripts/registry-cleanup.sh.
+jobs:
+  plan:
+    name: Plan
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+
+    permissions:
+      contents: read
+      packages: read # List the package versions and read their manifests; nothing is deleted here.
+
+    steps:
+      - name: Checkout.
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Set up Docker Buildx.
+        uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+
+      - name: Log in to GitHub Container Registry.
+        uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ github.token }}
+
+      - name: List the versions no live tag reaches.
+        env:
+          CLEANUP_DRY_RUN: "true"
+          GH_TOKEN: ${{ github.token }}
+          OWNER: ${{ github.repository_owner }}
+        run: |
+          export NAMESPACE="ghcr.io/${OWNER,,}" IMAGE="ghcr.io/${OWNER,,}/apache"
+          bash .github/scripts/registry-cleanup.sh
+
+  delete:
+    name: Delete
+    needs: plan
+    # Real deletion switch: the `false &&` on the next line keeps this job from running, so nothing is deleted. Review
+    # the plan summaries of a few weekly runs first, then remove `false &&`; the job then runs from `main` only, on
+    # schedule and on manual runs started with dry-run unchecked, and only when the plan job succeeded. It needs the
+    # Admin role for this repository in "Manage Actions access" of every package (docs/testing.md, "Registry cleanup").
+    if: ${{ false && github.ref == 'refs/heads/main' && !(github.event_name == 'workflow_dispatch' && inputs.dry-run) }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+
+    permissions:
+      contents: read
+      packages: write # Delete package versions.
+
+    steps:
+      - name: Checkout.
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Set up Docker Buildx.
+        uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+
+      - name: Log in to GitHub Container Registry.
+        uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ github.token }}
+
+      # Computes the set again, as the plan job does, then deletes it; the script itself refuses any ref but main.
+      - name: Delete the versions no live tag reaches.
+        env:
+          CLEANUP_DRY_RUN: "false"
+          GH_TOKEN: ${{ github.token }}
+          OWNER: ${{ github.repository_owner }}
+        run: |
+          export NAMESPACE="ghcr.io/${OWNER,,}" IMAGE="ghcr.io/${OWNER,,}/apache"
+          bash .github/scripts/registry-cleanup.sh

@@ -1,6 +1,8 @@
 #!/bin/bash
 #==============================================================================
-# Apache runtime configuration: ports, defines, SSL certificates and health endpoints
+# Steps of the apache flavor (05-flavor.sh): the Apache runtime configuration
+# (ports, defines, SSL certificates and health endpoints) and the start of
+# supervisord, which runs Apache and PHP-FPM
 #
 # The configuration under /etc/apache2 is static. This step only decides which
 # <IfDefine> sections apply and writes them, with the ports and the certificate
@@ -11,6 +13,9 @@
 
 readonly APACHE_RUNTIME_ENV_FILE="${YII2_RUN_DIR}/apache/runtime.env"
 readonly SSL_GENERATED_DIR="${YII2_RUN_DIR}/ssl"
+
+# APACHE_DOCUMENT_ROOT of the image; a container cannot tell an explicit value equal to it from the image default
+readonly APP_DEFAULT_DOCUMENT_ROOT="${APP_DEFAULT_BASE_DIR}/${APP_DEFAULT_PUBLIC_DIR}"
 
 # Certificate pair chosen by ssl_prepare_certificates
 SSL_ACTIVE_CERT_FILE=""
@@ -120,6 +125,22 @@ apache_configure() {
     export APACHE_DOCUMENT_ROOT="$document_root" APACHE_HTTP_PORT="$http_port" APACHE_HTTPS_PORT="$https_port"
 
     log SUCCESS "Apache configured (defines: ${defines[*]:-none})"
+}
+
+# Prints the Apache document root: APACHE_DOCUMENT_ROOT when it is set to anything but its image default (an empty value
+# included, as before), otherwise the public directory of the application, which is that default with the defaults.
+app_document_root() {
+    local document_root="${APACHE_DOCUMENT_ROOT-}"
+
+    while [[ "$document_root" == */ && "$document_root" != / ]]; do
+        document_root="${document_root%/}"
+    done
+
+    if [[ -z "${APACHE_DOCUMENT_ROOT+set}" || "$document_root" == "$APP_DEFAULT_DOCUMENT_ROOT" ]]; then
+        app_public_path
+    else
+        printf '%s' "$APACHE_DOCUMENT_ROOT"
+    fi
 }
 
 # Endpoint variables are URL paths, not query strings, fragments or Apache syntax.
@@ -270,4 +291,45 @@ ssl_prepare_certificates() {
     log DEBUG "Certificate: ${SSL_ACTIVE_CERT_FILE}"
     log DEBUG "Private key: ${SSL_ACTIVE_KEY_FILE}"
     return 0
+}
+
+#------------------------------------------------------------------------------
+# Entry points of the flavor, called by the entrypoint in this order
+#------------------------------------------------------------------------------
+
+# Prepares the environment before anything is logged.
+flavor_environment() {
+    # Docker and Compose remove an image variable passed without a value (-e VAR with VAR unset on the host), and
+    # supervisord refuses its configuration when %(ENV_PHP_DISABLE_FUNCTIONS)s cannot be expanded. Restore the
+    # Dockerfile default in that case; an explicitly empty value stays empty.
+    export PHP_DISABLE_FUNCTIONS="${PHP_DISABLE_FUNCTIONS-exec,passthru,shell_exec,system,proc_open,popen}"
+    # supervisord reads it for the stopwaitsecs of Apache (conf.d/apache2.conf), so it must always be set
+    YII2_APACHE_STOPWAITSECS="$(apache_stop_wait_seconds)"
+    export YII2_APACHE_STOPWAITSECS
+}
+
+# Apache ports, defines, SSL certificates and health endpoints, after the application directories exist.
+flavor_configure() {
+    YII2_APACHE_CONFIGURED=false
+    if [[ "${SERVICE_TYPE:-}" == "apache-fpm" ]] && command -v apache2 >/dev/null 2>&1; then
+        YII2_APACHE_CONFIGURED=true
+        apache_configure
+    fi
+}
+
+# Starts supervisord, the container's main process, when no command is given.
+flavor_start() {
+    if [[ "$YII2_APACHE_CONFIGURED" == true ]]; then
+        apache_check_ports
+    fi
+    # As root, --user root states the choice and silences the supervisord privilege warning
+    if is_root; then
+        exec supervisord -c /etc/supervisor/supervisord.conf --user root
+    fi
+    exec supervisord -c /etc/supervisor/supervisord.conf
+}
+
+# Runs the command given to the container as its main process.
+flavor_exec() {
+    exec "$@"
 }
