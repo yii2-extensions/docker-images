@@ -46,6 +46,7 @@ jobs:
       created: ${{ steps.meta.outputs.created }}
       image: ${{ steps.meta.outputs.image }}
       php: ${{ steps.matrix.outputs.php }}
+      release: ${{ steps.meta.outputs.release }}
       revision: ${{ steps.meta.outputs.revision }}
 
     steps:
@@ -65,15 +66,23 @@ jobs:
           ref: ${{ github.sha }}
           sparse-checkout: .github/scripts
 
+      # `release` is the version of the release tag being built (also on the weekly rebuild, where `version` is empty),
+      # for the OCI version label; empty for any other ref.
       - name: Compute image metadata.
         id: meta
         working-directory: source
         env:
           OWNER: ${{ github.repository_owner }}
+          REF: ${{ inputs.ref }}
         run: |
+          release=''
+          if [[ "$REF" =~ ^refs/tags/v([0-9]+\.[0-9]+\.[0-9]+)$ ]]; then
+            release="${BASH_REMATCH[1]}"
+          fi
           {
             echo "created=$(date -u +%Y-%m-%dT%H:%M:%SZ)"
             echo "image=ghcr.io/${OWNER,,}/apache"
+            echo "release=${release}"
             echo "revision=$(git rev-parse HEAD)"
           } >> "$GITHUB_OUTPUT"
 
@@ -110,6 +119,7 @@ jobs:
       BAKE_PLATFORM: linux/${{ matrix.arch }}
       CREATED: ${{ needs.matrix.outputs.created }}
       IMAGE: ${{ needs.matrix.outputs.image }}
+      RELEASE: ${{ needs.matrix.outputs.release }}
       REVISION: ${{ needs.matrix.outputs.revision }}
       VERSION: ${{ inputs.version }}
 

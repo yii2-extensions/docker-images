@@ -23,7 +23,7 @@
 #   BAKE_METADATA_FILE  Metadata file to write (digest only).
 #   BAKE_ATTEMPTS       Attempts for the build or the push (digest), default 3.
 #   BAKE_RETRY_DELAY    Seconds before the first retry, doubled for each further retry, default 30.
-#   IMAGE, VERSION, CREATED, REVISION are read by docker-bake.hcl itself.
+#   IMAGE, VERSION, RELEASE, CREATED, REVISION are read by docker-bake.hcl itself.
 set -euo pipefail
 
 docker_bin="${DOCKER:-docker}"

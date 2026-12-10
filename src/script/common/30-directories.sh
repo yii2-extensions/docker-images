@@ -11,10 +11,12 @@
 setup_directories() {
     log INFO "Setting up application directories..."
 
+    local public
+    public="$(app_public_path)"
     local -a app_dirs=(
-        "/var/www/app/runtime"
-        "/var/www/app/web/assets"
-        "/var/www/app/web/uploads"
+        "${APP_BASE_DIR}/runtime"
+        "${public}/assets"
+        "${public}/uploads"
     )
 
     # Add custom directories if specified
@@ -60,7 +62,7 @@ setup_directories() {
     done
 
     # Set specific permissions for key directories
-    for dir in /var/www/app/runtime /var/www/app/web/assets; do
+    for dir in "${APP_BASE_DIR}/runtime" "${public}/assets"; do
         if [[ -d "$dir" ]] && path_is_canonical "$dir"; then
             chmod 775 "$dir" 2>/dev/null || true
         fi
@@ -72,7 +74,7 @@ setup_directories() {
 # Root only: hands the writable application directories to www-data, recursively and without following links.
 fix_app_permissions() {
     local dir
-    for dir in /var/www/app/runtime /var/www/app/web/assets; do
+    for dir in "${APP_BASE_DIR}/runtime" "$(app_public_path)/assets"; do
         if [[ -d "$dir" ]] && path_is_canonical "$dir"; then
             chown -R -P www-data:www-data "$dir" 2>/dev/null || true
         fi

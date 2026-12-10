@@ -14,8 +14,9 @@
 #
 # Environment (all optional):
 #   BATS                     bats executable (default: bats on PATH)
-#   IMAGE_PHP_VERSION        PHP version the image must run (default: its php.version label)
-#   IMAGE_VARIANT            prod, dev or full (default: its build.type label)
+#   IMAGE_PHP_VERSION        PHP version the image must run (default: its io.github.yii2-extensions.php.version label,
+#                            or php.version for images built before that label)
+#   IMAGE_VARIANT            prod, dev or full (default: its io.github.yii2-extensions.build.type label, or build.type)
 #   PHP_EXTENSIONS_PROD      extension lists of a build that differs from the documented ones (as in
 #   PHP_EXTENSIONS_DEV       docker-bake.hcl); php.bats checks these instead
 #   PHP_EXTENSIONS_FULL
@@ -34,8 +35,17 @@ die() {
     exit 2
 }
 
+# Usage: label <key>...
+# Prints the first non-empty value among the labels of IMAGE, so an older image without the namespaced key still works.
 label() {
-    docker image inspect --format "{{index .Config.Labels \"$1\"}}" "$IMAGE"
+    local key value
+    for key in "$@"; do
+        value="$(docker image inspect --format "{{index .Config.Labels \"${key}\"}}" "$IMAGE")"
+        if [[ -n "$value" ]]; then
+            printf '%s' "$value"
+            return 0
+        fi
+    done
 }
 
 [[ $# -ge 1 && "$1" != -* ]] || die "Usage: bash tests/run.sh IMAGE [bats option...] [test file...]"
@@ -59,8 +69,8 @@ endpoint="${DOCKER_HOST:-$(docker context inspect --format '{{.Endpoints.docker.
 
 docker image inspect "$IMAGE" >/dev/null 2>&1 || die "Image ${IMAGE} not found locally; build or pull it first."
 
-IMAGE_VARIANT="${IMAGE_VARIANT:-$(label build.type)}"
-IMAGE_PHP_VERSION="${IMAGE_PHP_VERSION:-$(label php.version)}"
+IMAGE_VARIANT="${IMAGE_VARIANT:-$(label io.github.yii2-extensions.build.type build.type)}"
+IMAGE_PHP_VERSION="${IMAGE_PHP_VERSION:-$(label io.github.yii2-extensions.php.version php.version)}"
 [[ "$IMAGE_VARIANT" =~ ^(prod|dev|full)$ ]] || die "Unknown variant '${IMAGE_VARIANT}'; set IMAGE_VARIANT."
 [[ "$IMAGE_PHP_VERSION" =~ ^[0-9]+\.[0-9]+$ ]] || die "Unknown PHP version '${IMAGE_PHP_VERSION}'; set IMAGE_PHP_VERSION."
 

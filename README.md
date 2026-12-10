@@ -24,8 +24,9 @@ These are container images, not Composer extensions. Use them to run an existing
 application or install the Yii framework by themselves.
 
 Each image runs Apache (event MPM, HTTP/2, HTTPS) in front of PHP-FPM under `supervisord`, serves the application from
-`/var/www/app/web`, and prepares the application at startup (directories, Composer, migrations) through an entrypoint
-configured with environment variables.
+`/var/www/app/web` (or the directories set by `APP_BASE_DIR` and `APP_PUBLIC_DIR`), and prepares the application at
+startup (directories, Composer, migrations, the startup hooks of a derived image) through an entrypoint configured with
+environment variables.
 
 ## Tags
 
@@ -74,6 +75,25 @@ docker buildx imagetools inspect "$image@$digest" --format '{{json (index .SBOM 
 The signature covers the manifest list, which names each platform image and its attestations by digest, so
 `docker pull "$image@$digest"` gets the verified image. The provenance of each platform records the source commit
 (`runDetails.metadata.buildkit_metadata.vcs`), the build arguments and the base image digests.
+
+## Image labels
+
+The images carry these labels, readable with `docker image inspect --format '{{json .Config.Labels}}' IMAGE`:
+
+| Label                                                              | Value                                                                                 |
+| ------------------------------------------------------------------ | ------------------------------------------------------------------------------------- |
+| `org.opencontainers.image.title`, `description`, `documentation`   | Name, PHP version and variant, link to this README.                                   |
+| `org.opencontainers.image.source`, `licenses`, `vendor`, `authors` | This repository, `BSD-3-Clause`, `yii2-extensions`.                                   |
+| `org.opencontainers.image.version`                                 | Release the image was built from (`X.Y.Z`), also on weekly rebuilds; `dev` otherwise. |
+| `org.opencontainers.image.created`, `revision`                     | Build time and source commit, on every image built by CI.                             |
+| `org.opencontainers.image.base.name`                               | Official PHP image the build starts from, such as `php:8.5-fpm-trixie`.               |
+| `io.github.yii2-extensions.php.version`, `build.type`              | PHP version (`8.5`) and variant (`prod`, `dev`, `full`).                              |
+| `io.github.yii2-extensions.apache.version`, `debian.version`       | `2.4` and `trixie`.                                                                   |
+
+The labels `php.version`, `build.type`, `apache.version`, `debian.version` and `maintainer`, without a namespace, keep
+their values for compatibility; a future major release may remove them, so read the `io.github.yii2-extensions.*` keys
+instead. Images of v2.5.0 and earlier lack the `io.github.yii2-extensions.*` keys, and their rolling tags lack
+`version`. The digest of the base image is recorded in the provenance attestation rather than in a label.
 
 ## Quick start
 
@@ -171,7 +191,9 @@ its default and the startup sequence.
 
 | Variable                 | Default                              | Description                                                    |
 | ------------------------ | ------------------------------------ | -------------------------------------------------------------- |
-| `APACHE_DOCUMENT_ROOT`   | `/var/www/app/web`                   | Document root.                                                 |
+| `APP_BASE_DIR`           | `/var/www/app`                       | Application directory: startup steps, Composer, migrations.    |
+| `APP_PUBLIC_DIR`         | `web`                                | Public directory, relative to `APP_BASE_DIR`.                  |
+| `APACHE_DOCUMENT_ROOT`   | `/var/www/app/web`                   | Document root; any other value wins over `APP_PUBLIC_DIR`.     |
 | `APACHE_HTTP_PORT`       | `80`                                 | HTTP port inside the container.                                |
 | `APACHE_HTTPS_PORT`      | `443`                                | HTTPS port inside the container.                               |
 | `APACHE_SSL_ENABLED`     | `true`                               | HTTPS with HTTP/2 on `APACHE_HTTPS_PORT`.                      |
@@ -185,6 +207,11 @@ its default and the startup sequence.
 | `ENABLE_HEALTH_ENDPOINT` | `true`                               | Serve the public health endpoint at `HEALTHCHECK_PATH`.        |
 | `ENABLE_FPM_STATUS`      | `false`                              | Serve the PHP-FPM status and ping pages to loopback only.      |
 | `PHP_MEMORY_LIMIT`       | `256M`                               | PHP memory limit; every `PHP_*` setting is listed in the docs. |
+
+`APP_BASE_DIR` and `APP_PUBLIC_DIR` default to the paths of earlier releases, so a container that sets neither behaves
+as before. To mount the application at `/app` with its `public/` directory, set both and the working directory:
+`-e APP_BASE_DIR=/app -e APP_PUBLIC_DIR=public -w /app -v "$PWD":/app` (see the
+[application directory](docs/configuration.md#application-directory) for how they relate to `APACHE_DOCUMENT_ROOT`).
 
 To use your own certificate, mount it and point the entrypoint at it:
 
@@ -227,6 +254,15 @@ cannot be bound. The container side of the port mappings changes with them: `-p 
   it with `ENABLE_HEALTH_ENDPOINT=false`.
 - The Docker `HEALTHCHECK` runs the `healthcheck` command, which requests the reserved, loopback-only `/__health` path
   through Apache and PHP-FPM. The container becomes unhealthy when either of them stops answering.
+- While the container starts, the `HEALTHCHECK` probes every second (`--start-interval=1s`, Docker Engine 25 or newer),
+  so Docker reports it healthy about a second after it answers; then every 30 seconds.
+
+## Stopping
+
+`docker stop` lets the requests in flight finish: `supervisord` stops Apache gracefully, giving those requests up to
+`APACHE_GRACEFUL_SHUTDOWN_TIMEOUT` seconds (default `4`), then PHP-FPM, and the container exits with status 0 within
+Docker's and Compose's default 10-second grace period, in every user mode. See
+[Stopping](docs/configuration.md#stopping) for the sequence and for longer grace periods.
 
 ## Extending the image
 
@@ -259,6 +295,19 @@ USER root
 RUN apt-get update && apt-get install -y --no-install-recommends ghostscript && rm -rf /var/lib/apt/lists/*
 USER www-data
 ```
+
+A derived image runs its own startup steps by copying shell scripts into `/etc/entrypoint.d`, which the image ships
+empty:
+
+```dockerfile
+COPY --chmod=0755 docker/entrypoint.d/ /etc/entrypoint.d/
+```
+
+The entrypoint runs every `*.sh` file there in version order of the names (`9-a.sh` before `10-b.sh`), after its own
+steps and before the stack or the command starts, as the container user, with the command as arguments; a hook that
+fails stops the container. Symbolic links are followed, and the file a hook resolves to is what runs. In root mode it
+runs a hook only when that file, the hook directory and every directory above them belong to root and only root can
+write them. See [startup hooks](docs/configuration.md#startup-hooks).
 
 ## Upgrading from v1
 
@@ -317,7 +366,9 @@ Version 2 contains breaking changes. Review each item before switching tags.
 
 `APACHE_SSL_REDIRECT`, `SSL_AUTO_GENERATE`, `SSL_CERT_FILE`, `SSL_KEY_FILE`, `SSL_DIR`, `SSL_CHAIN_FILE`,
 `APACHE_DISABLE_OCSP_STAPLING`, `DEBUG_ENTRYPOINT`, `FORCE_COMPOSER_INSTALL`, `FIX_PERMS` and every `APACHE_*` and
-`PHP_*` tuning variable keep their names, defaults and behavior.
+`PHP_*` tuning variable keep their names, defaults and behavior, except `APACHE_GRACEFUL_SHUTDOWN_TIMEOUT`: it defaults
+to `4` since the container stops Apache gracefully (see [Stopping](#stopping)); v1 and earlier v2 releases set `10`
+without ever using it.
 
 ## Development
 

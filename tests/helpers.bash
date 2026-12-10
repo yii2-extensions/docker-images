@@ -22,9 +22,12 @@
 
 bats_require_minimum_version 1.5.0
 
-# The application every test serves: tests/fixture, copied to APP_DIR once per test.
+# The application every test serves: tests/fixture, copied to APP_DIR once per test and mounted at APP_TARGET, the
+# image's default application directory. A test that moves the application sets APP_TARGET for its start or run call
+# (`APP_TARGET=/app start_app APP_BASE_DIR=/app`).
 FIXTURE_DIR="${BATS_TEST_DIRNAME}/fixture"
 APP_DIR="${BATS_TEST_TMPDIR-}/app"
+APP_TARGET=/var/www/app
 
 # The host user. A project mounted from the host belongs to it, as in the README quick start.
 HOST_USER="$(id -u):$(id -g)"
@@ -53,13 +56,23 @@ prepare_app() {
     fi
 }
 
+# Usage: share_app
+# Copies the fixture like prepare_app and makes the copy writable by every user, so the image can prepare it as its own
+# user www-data, which is not the host user. What the container creates there belongs to www-data; teardown makes it
+# removable by the host user again.
+share_app() {
+    prepare_app
+    chmod -R a+rwX "$APP_DIR"
+    touch "${BATS_TEST_TMPDIR}/shared-app"
+}
+
 # Usage: start_app [NAME=value | docker run option]...
-# Starts the image the way the README quick start does: as the host user, with the fixture mounted at /var/www/app
-# from APP_DIR, and HTTP and HTTPS published on loopback. Waits until it is ready; sets APP, HTTP_URL and HTTPS_URL.
+# Starts the image the way the README quick start does: as the host user, with the fixture mounted at APP_TARGET from
+# APP_DIR, and HTTP and HTTPS published on loopback. Waits until it is ready; sets APP, HTTP_URL and HTTPS_URL.
 # Do not pass `--user root` here: use start_container, which mounts nothing, so no host file changes its owner.
 start_app() {
     prepare_app
-    start_container --user "$HOST_USER" --volume "${APP_DIR}:/var/www/app:Z" "$@"
+    start_container --user "$HOST_USER" --volume "${APP_DIR}:${APP_TARGET}:Z" "$@"
 }
 
 # Usage: start_container [NAME=value | docker run option]...
@@ -81,12 +94,12 @@ start_container() {
 
 # Usage: run_app [NAME=value | docker run option]... [-- command [argument...]]
 # Runs the image in the foreground like `docker run IMAGE command`, as the host user with the fixture mounted at
-# /var/www/app from APP_DIR, so the entrypoint prepares the application first. Prints the output (standard output and
+# APP_TARGET from APP_DIR, so the entrypoint prepares the application first. Prints the output (standard output and
 # standard error) and returns the exit status of the container. Without a command the image starts its stack, which
 # suits a startup that must fail; it is stopped after 120 seconds otherwise. Use it with `run`.
 run_app() {
     prepare_app
-    run_container --user "$HOST_USER" --volume "${APP_DIR}:/var/www/app:Z" "$@"
+    run_container --user "$HOST_USER" --volume "${APP_DIR}:${APP_TARGET}:Z" "$@"
 }
 
 # Usage: run_container [NAME=value | docker run option]... [-- command [argument...]]
@@ -177,6 +190,79 @@ wait_for_docker_health() {
     done
     printf 'Docker health status of %s: expected %s, still %s.\n' "$APP" "$1" "$status" >&2
     return 1
+}
+
+# Prints how many milliseconds pass until Docker reports APP healthy, checking ten times a second for up to 60 seconds.
+milliseconds_until_docker_healthy() {
+    local started now
+    started="$(date +%s%N)"
+    while :; do
+        if [[ "$(docker inspect --format '{{.State.Health.Status}}' "$APP")" == healthy ]]; then
+            now="$(date +%s%N)"
+            printf '%s\n' "$(((now - started) / 1000000))"
+            return 0
+        fi
+        now="$(date +%s%N)"
+        if ((now - started > 60000000000)); then
+            printf 'Docker did not report %s healthy within 60 seconds.\n' "$APP" >&2
+            return 1
+        fi
+        sleep 0.1
+    done
+}
+
+# Usage: start_slow_request <seconds> [busy]
+# Sends a request to APP for the fixture's web/slow.php in the background: it takes the given seconds, sleeping, or with
+# `busy` computing, which a signal cannot cut short. Waits until PHP runs it (the marker file the fixture creates, up to
+# 10 seconds) and fails when it does not start in time or has already ended. finish_slow_request collects the answer.
+start_slow_request() {
+    local marker="slow-${CONTRACT_RUN_ID}-${BATS_SUITE_TEST_NUMBER}-${RANDOM}" query="seconds=$1"
+    local deadline=$((SECONDS + 10))
+    if [[ "${2:-}" == busy ]]; then
+        query+="&busy=1"
+    fi
+    http_get "/slow.php?${query}&marker=${marker}" >"${BATS_TEST_TMPDIR}/request-body" 2>/dev/null &
+    SLOW_REQUEST=$!
+    until docker exec "$APP" test -e "/tmp/${marker}.started" 2>/dev/null; do
+        if ((SECONDS >= deadline)); then
+            printf 'The slow request did not start within 10 seconds.\n' >&2
+            return 1
+        fi
+        sleep 0.1
+    done
+    if ! kill -0 "$SLOW_REQUEST" 2>/dev/null; then
+        printf 'The slow request ended before the test could act on it.\n' >&2
+        return 1
+    fi
+}
+
+# Usage: finish_slow_request
+# Waits for the request of start_slow_request and sets REQUEST_BODY to the whole answer it received, empty when the
+# connection closed without one.
+# shellcheck disable=SC2034 # the tests read the variables it sets
+finish_slow_request() {
+    wait "$SLOW_REQUEST" || true
+    REQUEST_BODY="$(<"${BATS_TEST_TMPDIR}/request-body")"
+}
+
+# Usage: stop_during_slow_request <seconds> [busy]
+# Starts a slow request (start_slow_request) and stops APP with docker stop while PHP runs it. Sets STOP_SECONDS (how
+# long docker stop took), STOP_EXIT_CODE (the exit code of the container) and REQUEST_BODY (finish_slow_request).
+# shellcheck disable=SC2034 # the tests read the variables it sets
+stop_during_slow_request() {
+    local started
+    start_slow_request "$@"
+    started=$SECONDS
+    docker stop "$APP" >/dev/null
+    STOP_SECONDS=$((SECONDS - started))
+    finish_slow_request
+    STOP_EXIT_CODE="$(docker inspect --format '{{.State.ExitCode}}' "$APP")"
+}
+
+# Usage: image_label <key>
+# Prints the value of one label of the image under test, or nothing when the image does not have it.
+image_label() {
+    docker image inspect --format "{{index .Config.Labels \"$1\"}}" "$IMAGE"
 }
 
 # Prints "<program> <uid>" for each Apache, PHP-FPM and supervisord process of APP, one line per distinct pair, sorted.
@@ -419,7 +505,8 @@ new_container() {
 }
 
 # Runs after every test: when the test failed, prints the last log lines of each container it started; then removes
-# those containers and the derived images the test built.
+# those containers and the derived images the test built, and makes the files that www-data created in a shared
+# application (share_app) removable by the host user.
 teardown() {
     local name
     if [[ -f "${BATS_TEST_TMPDIR}/containers" ]]; then
@@ -430,6 +517,11 @@ teardown() {
             fi
             docker rm --force "$name" >/dev/null 2>&1 || true
         done <"${BATS_TEST_TMPDIR}/containers"
+    fi
+    if [[ -f "${BATS_TEST_TMPDIR}/shared-app" ]]; then
+        docker run --rm --pull never --name "image-contract-${CONTRACT_RUN_ID}-${BATS_SUITE_TEST_NUMBER}-release" \
+            --label "image-contract.run=${CONTRACT_RUN_ID}" --user root --entrypoint chmod \
+            --volume "${APP_DIR}:/release:Z" "$IMAGE" -R a+rwX /release >/dev/null 2>&1 || true
     fi
     if [[ -f "${BATS_TEST_TMPDIR}/images" ]]; then
         while IFS= read -r name; do

@@ -54,6 +54,20 @@ path_is_canonical() {
     [[ "$(realpath -m -- "$1")" == "$1" ]]
 }
 
+# Succeeds when root may load or run the file: the file and every directory above it belong to root and are not
+# writable by group or others (a sticky directory such as /tmp does not qualify either).
+path_trusted_by_root() {
+    local path
+    path="$(realpath -e -- "$1" 2>/dev/null)" || return 1
+
+    while :; do
+        [[ "$(stat -c '%u' -- "$path")" == "0" ]] || return 1
+        (($(stat -c '0%a' -- "$path") & 8#022)) && return 1
+        [[ "$path" == "/" ]] && return 0
+        path="$(dirname -- "$path")"
+    done
+}
+
 # Logs how to give the running user write access to the application directory.
 app_directory_remedy() {
     log INFO "Remedy: give $(current_user_label) write access (on a Linux host: sudo chown -R $(id -u):$(id -g) <project>),"

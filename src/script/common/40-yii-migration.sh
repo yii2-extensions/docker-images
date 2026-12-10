@@ -8,7 +8,7 @@ yii_run_migrations() {
         return 0
     fi
 
-    if [[ ! -f "/var/www/app/yii" ]]; then
+    if [[ ! -f "${APP_BASE_DIR}/yii" ]]; then
         log WARNING "Yii console not found"
         return 0
     fi
@@ -23,7 +23,7 @@ yii_run_migrations() {
     # Execute as www-data if we're root, otherwise run directly
     local result=0
     (
-        cd /var/www/app || exit 1
+        cd "$APP_BASE_DIR" || exit 1
         run_as_app_user php yii migrate --interactive=0
     ) || result=$?
 

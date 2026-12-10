@@ -8,16 +8,18 @@ when the image does not set the variable, the value the entrypoint falls back to
 The entrypoint runs these steps in order and then starts the command.
 
 1. Prints a banner with the variant, PHP version, user, `YII_ENV` and `YII_DEBUG`.
-2. Creates the runtime state in `/run/yii2` and the application directories, configures Apache, fixes permissions
-   (root).
+2. Checks the [application directory](#application-directory), creates the runtime state in `/run/yii2` and the
+   application directories, configures Apache, fixes permissions (root).
 3. Waits for the configured services, when enabled.
 4. Runs `composer install`, unless skipped.
 5. Runs the Yii migrations, when enabled.
-6. Starts `supervisord` (Apache and PHP-FPM) or, when a command is given, runs that command instead.
+6. Runs the [startup hooks](#startup-hooks) of a derived image, when it adds any.
+7. Starts `supervisord` (Apache and PHP-FPM) or, when a command is given, runs that command instead.
 
-Step 2 creates `runtime`, `web/assets` and `web/uploads` under `/var/www/app` and writes the Apache ports and defines
-for HTTPS, the health endpoint and the PHP-FPM status. As root it also creates the `www-data` home directories and
-assigns `runtime` and `web/assets` to `www-data`, skipping any path that is or passes through a symbolic link; as any
+Step 2 creates `runtime` under `APP_BASE_DIR` and `assets` and `uploads` under its `APP_PUBLIC_DIR` (`runtime`,
+`web/assets` and `web/uploads` under `/var/www/app` with the defaults) and writes the Apache ports and defines for
+HTTPS, the health endpoint and the PHP-FPM status. As root it also creates the `www-data` home directories and assigns
+`runtime` and the `assets` directory to `www-data`, skipping any path that is or passes through a symbolic link; as any
 other user it creates what it can and logs the remedy for what it cannot write. Apache configuration lives under
 `/etc/apache2` and is static: the entrypoint only selects which sections apply through Apache defines, it never rewrites
 configuration files.
@@ -57,6 +59,43 @@ Ports 80 and 443 can be bound by a non-root user under `docker run` (Docker sets
 `APACHE_HTTP_PORT=8080` and `APACHE_HTTPS_PORT=8443` and map or expose those ports. The entrypoint stops with this
 remedy when a configured port is privileged for the running user.
 
+## Application directory
+
+| Variable         | Default        | Description                                                                                  |
+| ---------------- | -------------- | -------------------------------------------------------------------------------------------- |
+| `APP_BASE_DIR`   | `/var/www/app` | Absolute path of the application; the startup directories, Composer and migrations use it.   |
+| `APP_PUBLIC_DIR` | `web`          | Public directory relative to `APP_BASE_DIR`: the document root, with `assets` and `uploads`. |
+
+The defaults are the paths of the earlier releases: a container that sets neither variable behaves as before. To mount
+the application at `/app` with a `public/` directory, as the Yii 22.0 basic template has it, on an unprivileged HTTP
+port without HTTPS:
+
+```bash
+docker run -d --name app --user "$(id -u):$(id -g)" -p 127.0.0.1:8080:8080 \
+    -e APP_BASE_DIR=/app -e APP_PUBLIC_DIR=public -e APACHE_HTTP_PORT=8080 -e APACHE_SSL_ENABLED=false \
+    -w /app -v "$PWD":/app ghcr.io/yii2-extensions/apache:8.5-debian-dev
+```
+
+- **Document root.** `APACHE_DOCUMENT_ROOT` stays supported and wins whenever it is set to a value other than its image
+  default `/var/www/app/web`; otherwise the document root is `APP_PUBLIC_DIR` under `APP_BASE_DIR`. A container cannot
+  tell an explicit `/var/www/app/web` from the image default, so with exactly that value the two variables decide, which
+  gives the same directory unless they are changed too. The `assets` and `uploads` directories always follow
+  `APP_PUBLIC_DIR`, also when `APACHE_DOCUMENT_ROOT` points elsewhere, as they followed `web/` before; prefer
+  `APP_PUBLIC_DIR` for a public directory inside the application.
+- **Working directory.** The image keeps `WORKDIR /var/www/app`, and the entrypoint does not change directory. Set the
+  working directory to `APP_BASE_DIR` too (`-w /app`, Compose `working_dir: /app`), so that commands such as
+  `./yii migrate` given to `docker run`, `docker exec` or Compose start in the application.
+- **Accepted values.** An unset or empty variable takes its default, also when it is removed from the container
+  environment (`-e APP_BASE_DIR` while it is unset on the host); trailing slashes are ignored. The entrypoint stops with
+  an error and a remedy when `APP_BASE_DIR` is not an absolute path, is `/`, or has `.` or `..` segments; when
+  `APP_PUBLIC_DIR` is an absolute path or has `.` or `..` segments, which could lead outside the application (serve such
+  a directory with `APACHE_DOCUMENT_ROOT` instead); and when either has a character other than letters, digits, dots,
+  underscores, hyphens and slashes. The values reach Apache directives, where `*`, `?` and `[` are wildcards and spaces
+  split arguments, and supervisord commands, so other characters are refused rather than escaped.
+- **Elsewhere.** The protection of the application's source directories (see [Apache and HTTPS](#apache-and-https))
+  follows `APP_BASE_DIR`. The health check does not depend on these paths: its script is part of the image. Programs
+  added to `/etc/supervisor/conf.d` can use `%(ENV_APP_BASE_DIR)s`, as the queue worker examples in `queue.conf` do.
+
 ## Entrypoint
 
 | Variable             | Default      | Description                                                                                           |
@@ -92,7 +131,7 @@ Only services whose host variable is set are checked.
 
 ## Composer
 
-`composer install` runs in `/var/www/app` as `www-data` (or as the current user when not root), only when
+`composer install` runs in `APP_BASE_DIR` as `www-data` (or as the current user when not root), only when
 `composer.json` exists, with `--no-interaction --no-progress --optimize-autoloader --prefer-dist`. `--no-dev` is added
 when `YII_ENV=prod` or `BUILD_TYPE=prod`.
 
@@ -100,23 +139,70 @@ when `YII_ENV=prod` or `BUILD_TYPE=prod`.
 | ------------------------ | ------------------------------------ | ------------------------------------------------------------------------------------------------------------ |
 | `SKIP_COMPOSER_INSTALL`  | `true` for `prod`, `false` otherwise | `true` skips the install. An explicit value always wins over the variant default.                            |
 | `FORCE_COMPOSER_INSTALL` | `false`                              | `true` installs even when `vendor/` already exists.                                                          |
-| `FIX_PERMS`              | `true`                               | As root, `true` runs `chown -R www-data:www-data` and `chmod -R g+rwX` on `/var/www/app` before the install. |
+| `FIX_PERMS`              | `true`                               | As root, `true` runs `chown -R www-data:www-data` and `chmod -R g+rwX` on `APP_BASE_DIR` before the install. |
 | `FAIL_ON_COMPOSER_ERROR` | `false`                              | `true` exits with status 1 when the install fails; `false` logs and continues.                               |
 | `COMPOSER_HOME`          | `/var/www/.composer`                 | Set by the image.                                                                                            |
 
 `FIX_PERMS` acts only when the install runs (not skipped, `composer.json` present, no `vendor/` unless
 `FORCE_COMPOSER_INSTALL=true`), as in v1: it gives `www-data` write access for Composer and leaves the application alone
 otherwise, so the `prod` default never makes the code writable by the web server. In root mode the entrypoint always
-hands `runtime/` and `web/assets/` to `www-data` when they exist.
+hands `runtime/` and the `assets/` directory of `APP_PUBLIC_DIR` to `www-data` when they exist.
 
 ## Yii migrations
 
-| Variable                  | Default | Description                                                                        |
-| ------------------------- | ------- | ---------------------------------------------------------------------------------- |
-| `YII_RUN_MIGRATIONS`      | `false` | `true` runs `php yii migrate --interactive=0`. Skipped without `yii` or in `test`. |
-| `FAIL_ON_MIGRATION_ERROR` | `true`  | `true` exits with status 1 when a migration fails; `false` logs and continues.     |
+| Variable                  | Default | Description                                                                                          |
+| ------------------------- | ------- | ---------------------------------------------------------------------------------------------------- |
+| `YII_RUN_MIGRATIONS`      | `false` | `true` runs `php yii migrate --interactive=0` in `APP_BASE_DIR`. Skipped without `yii` or in `test`. |
+| `FAIL_ON_MIGRATION_ERROR` | `true`  | `true` exits with status 1 when a migration fails; `false` logs and continues.                       |
 
 Migrations run as the application user: the selected non-root UID, or `www-data` in root mode.
+
+## Startup hooks
+
+A derived image can run its own preparation at every start by adding shell scripts to `/etc/entrypoint.d`. The image
+ships that directory empty, so an image without hooks starts exactly as before.
+
+```dockerfile
+FROM ghcr.io/yii2-extensions/apache:8.5-debian-prod
+
+COPY --chmod=0755 docker/entrypoint.d/ /etc/entrypoint.d/
+```
+
+```bash
+#!/bin/bash
+# docker/entrypoint.d/20-cache.sh: flush the application cache when the stack starts, not for one-off commands
+set -euo pipefail
+
+if [[ $# -gt 0 ]]; then
+    exit 0
+fi
+php "${APP_BASE_DIR}/yii" cache/flush-all --interactive=0
+```
+
+- **Which and in which order.** Every file named `*.sh` directly in `/etc/entrypoint.d`, in version order of the names
+  (`9-a.sh` runs before `10-b.sh`); other files, an extensionless `10-setup` for example, are ignored. Symbolic links
+  are followed: `/etc/entrypoint.d` may link to another directory and a hook to its file. Each name is resolved once,
+  and the file it resolves to is what is checked and run, so a link changed afterwards cannot redirect it.
+- **When.** After the image's own startup steps (application directories, Apache configuration, service wait, Composer,
+  migrations) and before `supervisord` or the command starts. Hooks also run for a one-off command such as
+  `docker run IMAGE php -v` or `./yii migrate`, as those steps do; the command is passed to each hook as its arguments
+  (none when the stack starts), so a hook can skip work for one-off commands.
+- **How.** Each hook is executed, not sourced: `bash <hook> [command...]` in its own process, with the exported
+  container environment (including `APP_BASE_DIR` and `APP_PUBLIC_DIR`) and the container's working directory. It cannot
+  change the entrypoint or set variables for Apache and PHP-FPM; use `ENV` in the derived image or the container
+  environment for those. Its standard output goes to standard error, with the entrypoint log, so the output of a one-off
+  command stays its own. A hook that exits with a non-zero status stops the container with status 1, and the log names
+  the hook.
+- **As which user.** As the container user, like the rest of the stack: `www-data` by default, the UID given with
+  `--user`, or root with `--user root`. In every mode a hook must be readable by that user.
+- **Root mode.** Hooks run as root, before Apache and PHP-FPM drop their workers to `www-data`, so the entrypoint checks
+  two things and stops with a remedy when either fails. The directory `/etc/entrypoint.d` resolves to, and every
+  directory above it, must belong to root and must not be writable by group or others: nobody else may add, remove or
+  relink a hook. The file each hook resolves to, and every directory above it, must pass the same check. Files and
+  directories created by a Dockerfile `COPY` belong to root, and `--chmod=0755` removes a group write bit that a host
+  umask may have left; a hook directory bind-mounted from a host user is refused, even when its hooks link to files of
+  root, and so is a hook that links to a file another user can change. The non-root modes check nothing: a hook there
+  runs with the rights the container user has anyway.
 
 ## Apache and HTTPS
 
@@ -132,15 +218,16 @@ Migrations run as the application user: the selected non-root UID, or `www-data`
 | `SSL_KEY_FILE`                 | `${SSL_DIR}/key.pem`  | Private key file.                                                                                                       |
 | `SSL_CHAIN_FILE`               | empty                 | Optional chain file. A path that does not exist is ignored with a warning.                                              |
 | `APACHE_DISABLE_OCSP_STAPLING` | `false`               | `true` disables OCSP stapling.                                                                                          |
-| `APACHE_DOCUMENT_ROOT`         | `/var/www/app/web`    | Document root.                                                                                                          |
+| `APACHE_DOCUMENT_ROOT`         | `/var/www/app/web`    | Document root; any other value wins over `APP_PUBLIC_DIR` (see [Application directory](#application-directory)).        |
 | `APACHE_ACCESS_LOG`            | `/proc/self/fd/1`     | Access log destination (JSON lines).                                                                                    |
 | `APACHE_ERROR_LOG_FILE`        | `/proc/self/fd/2`     | Error log destination.                                                                                                  |
 | `APACHE_ARGUMENTS`             | empty                 | Extra arguments for `apache2ctl`; the entrypoint appends its own `-D` defines.                                          |
 
-`APACHE_DOCUMENT_ROOT` selects the application's public directory; it does not relocate the application root
-`/var/www/app` used by startup, Composer or migrations. The sensitive-directory rule covers source directories at that
-application root and one level below it, excluding the configured public subtree. If you serve application files from
-another root or add aliases, configure access restrictions for those paths explicitly.
+`APACHE_DOCUMENT_ROOT` selects the served directory only; it does not relocate the application root `APP_BASE_DIR` used
+by startup, Composer or migrations, nor the `assets` and `uploads` directories under `APP_PUBLIC_DIR`. The
+sensitive-directory rule covers source directories at `APP_BASE_DIR` and one level below it, excluding the document root
+subtree. If you serve application files from another root or add aliases, configure access restrictions for those paths
+explicitly.
 
 The default configuration preserves application cookie attributes, error response bodies and dynamic JSON cache policy.
 Static MIME types retain their explicit cache lifetimes. The default CSP upgrades insecure resources on HTTPS responses
@@ -166,7 +253,7 @@ OCSP stapling is enabled only for certificates you provide: when `SSL_AUTO_GENER
 | Variable                             | Default |
 | ------------------------------------ | ------- |
 | `APACHE_ASYNC_REQUEST_WORKER_FACTOR` | `2`     |
-| `APACHE_GRACEFUL_SHUTDOWN_TIMEOUT`   | `10`    |
+| `APACHE_GRACEFUL_SHUTDOWN_TIMEOUT`   | `4`     |
 | `APACHE_LISTEN_BACKLOG`              | `511`   |
 | `APACHE_MAX_CONNECTIONS_PER_CHILD`   | `5000`  |
 | `APACHE_MAX_REQUEST_WORKERS`         | `800`   |
@@ -178,6 +265,8 @@ OCSP stapling is enabled only for certificates you provide: when `SSL_AUTO_GENER
 | `APACHE_THREADS_PER_CHILD`           | `25`    |
 
 Each variable maps to the [MPM directive](https://httpd.apache.org/docs/2.4/mod/mpm_common.html) of the same name.
+`APACHE_GRACEFUL_SHUTDOWN_TIMEOUT` is the time the requests in flight get when the container stops (see
+[Stopping](#stopping)). Its default was `10` while the container stopped Apache with `SIGTERM`, which never used it.
 
 ## Health endpoints
 
@@ -201,7 +290,41 @@ The response is a JSON document with the fields `status` (`healthy`), `timestamp
 
 The path `/__health` is reserved. It is always enabled, answers loopback requests only and backs the `healthcheck`
 command that the Docker `HEALTHCHECK` runs, so the container turns unhealthy when Apache or PHP-FPM stops answering. It
-does not depend on `ENABLE_HEALTH_ENDPOINT` or `APACHE_SSL_REDIRECT`.
+does not depend on `ENABLE_HEALTH_ENDPOINT` or `APACHE_SSL_REDIRECT`, nor on the application directory.
+
+The `HEALTHCHECK` probes every 30 seconds with a 5-second timeout and reports unhealthy after 3 failures in a row.
+During the first 40 seconds (the start period) failures do not count and it probes every second (the start interval), so
+Docker reports the container healthy about a second after it answers. The start interval needs Docker Engine 25 or
+newer; older engines ignore it and probe first after 30 seconds. A Compose `healthcheck:` entry overrides these values
+one by one and keeps the probe when it sets no `test`.
+
+## Stopping
+
+`docker stop`, `docker compose stop` and `docker compose down` send `SIGTERM`, the image's `STOPSIGNAL`, to
+`supervisord`, the container's main process. `supervisord` stops the programs one after the other:
+
+1. Apache with `SIGWINCH`, a graceful stop: it stops accepting connections and lets the requests in flight finish for up
+   to `APACHE_GRACEFUL_SHUTDOWN_TIMEOUT` seconds (default `4`). `supervisord` kills Apache when that time is up, within
+   about a second, if a request is still running.
+2. PHP-FPM with `SIGQUIT`, a graceful stop: it has served those requests until then; with Apache gone, a worker still
+   running a request that Apache gave up on gets one more second.
+
+The container then exits with status 0, in every user mode. Without requests in flight a stop takes one to three
+seconds, as in earlier releases. In the worst case, a request that does not end, it takes about six seconds, inside the
+10-second grace period of `docker stop` and Compose. Earlier releases stopped Apache with `SIGTERM`, which ended the
+requests in flight without an answer.
+
+To give requests more time, raise `APACHE_GRACEFUL_SHUTDOWN_TIMEOUT` together with the grace period of the runtime,
+keeping the grace period at least five seconds longer: for example `APACHE_GRACEFUL_SHUTDOWN_TIMEOUT=25` with
+`docker stop --time 30`, Compose `stop_grace_period: 30s` or Kubernetes `terminationGracePeriodSeconds: 30`. `0` lets
+Apache wait until the runtime kills the container. Programs added to `/etc/supervisor/conf.d` with a higher `priority`
+stop before Apache, one after the other, and each `stopwaitsecs` adds to the time a stop may take.
+
+Stopping PHP-FPM alone while Apache serves, with `supervisorctl stop php-fpm` or `restart php-fpm`, keeps the grace of
+earlier releases: a running request gets up to 10 seconds (`process_control_timeout`) before PHP-FPM terminates it. The
+one-second limit applies only once Apache has exited.
+
+A command given to `docker run` runs as the main process instead of `supervisord` and receives `SIGTERM` itself.
 
 ## PHP-FPM status
 
@@ -290,10 +413,11 @@ docker run -d -p 127.0.0.1:8080:80 -v "$PWD":/var/www/app \
     ghcr.io/yii2-extensions/apache:8.5-debian-dev
 ```
 
-The IDE must listen on port 9003 and map `/var/www/app` to the local application root. Xdebug initiates the connection
-to the IDE; publishing container port 9003 is unnecessary. `XDEBUG_TRIGGER=1` is a local development example; omit it
-and trigger selected requests with the `XDEBUG_TRIGGER` query parameter or cookie instead. Use `XDEBUG_MODE=off` when
-debugging is not required and `XDEBUG_MODE=coverage` for coverage runs. See [testing](testing.md) for CLI coverage and
-[usage examples](examples.md) for the distinction between web and CLI PHP settings.
+The IDE must listen on port 9003 and map `/var/www/app` (or `APP_BASE_DIR`) to the local application root. Xdebug
+initiates the connection to the IDE; publishing container port 9003 is unnecessary. `XDEBUG_TRIGGER=1` is a local
+development example; omit it and trigger selected requests with the `XDEBUG_TRIGGER` query parameter or cookie instead.
+Use `XDEBUG_MODE=off` when debugging is not required and `XDEBUG_MODE=coverage` for coverage runs. See
+[testing](testing.md) for CLI coverage and [usage examples](examples.md) for the distinction between web and CLI PHP
+settings.
 
 [Back to documentation](../README.md#documentation)

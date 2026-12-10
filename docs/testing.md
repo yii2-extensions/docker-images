@@ -77,9 +77,9 @@ mechanics (starting a container, waiting until it is ready, sending a request, c
 as statements.
 
 Requirements: Bash, Docker with a local rootful Linux daemon without user-namespace remapping (Docker Engine 25 or newer
-for the health status test to finish quickly), curl, jq and bats-core 1.5 or newer (package `bats` on Debian, Ubuntu and
-Arch Linux, `bats-core` on Homebrew). Run them as a non-root user: they compare the owners of the files a container
-creates in a bind-mounted project with that user. The image must exist locally; nothing is pulled, pushed or published.
+for the health start interval), curl, jq and bats-core 1.5 or newer (package `bats` on Debian, Ubuntu and Arch Linux,
+`bats-core` on Homebrew). Run them as a non-root user: they compare the owners of the files a container creates in a
+bind-mounted project with that user. The image must exist locally; nothing is pulled, pushed or published.
 
 Build an image and run the whole suite against it:
 
@@ -97,7 +97,7 @@ bash tests/run.sh ghcr.io/yii2-extensions/apache:8.5-debian-dev --filter 'HTTP/2
 
 A published image works the same way once pulled, for example `ghcr.io/yii2-extensions/apache:8.5-debian-prod`. The
 variant and the PHP version come from the image labels; `tests/run.sh` documents the variables that override them. A run
-takes about three minutes per image. The test in `extending.bats` that builds a derived image downloads Debian packages
+takes about four minutes per image. The test in `extending.bats` that builds a derived image downloads Debian packages
 and the PHP source, so it needs network access.
 
 The output has one line per test: `ok`, `not ok`, or `ok ... # skip` with the reason for a test that does not apply to
@@ -138,16 +138,17 @@ list. bats-core is checked out at a pinned commit; the scripts are `.github/scri
 
 #### `health.bats`: health checks
 
-| Test                                                                                     | Guarantee                                                 |
-| ---------------------------------------------------------------------------------------- | --------------------------------------------------------- |
-| reports healthy to Docker once Apache and PHP-FPM answer                                 | [Health checks][]                                         |
-| answers /health with a JSON status document, with or without a trailing slash            | [Health checks][], [Health endpoints][]                   |
-| moves the public health endpoint to HEALTHCHECK_PATH                                     | [Health endpoints][]                                      |
-| refuses to start when HEALTHCHECK_PATH is not an absolute URL path                       | [Health endpoints][]                                      |
-| hands /health to the application when ENABLE_HEALTH_ENDPOINT is false                    | [Health endpoints][]                                      |
-| refuses the internal /\_\_health endpoint to clients outside the container               | [Health checks][], [Health endpoints][]                   |
-| fails the healthcheck while PHP-FPM is stopped and passes it again once PHP-FPM is back  | [Health checks][]                                         |
-| serves the PHP-FPM status and ping pages to loopback only when ENABLE_FPM_STATUS is true | [PHP-FPM status](../docs/configuration.md#php-fpm-status) |
+| Test                                                                                                       | Guarantee                                                 |
+| ---------------------------------------------------------------------------------------------------------- | --------------------------------------------------------- |
+| reports healthy to Docker once Apache and PHP-FPM answer                                                   | [Health checks][]                                         |
+| reports healthy to Docker within three seconds of answering, because it probes every second while starting | [Health checks][], [Health endpoints][] (start interval)  |
+| answers /health with a JSON status document, with or without a trailing slash                              | [Health checks][], [Health endpoints][]                   |
+| moves the public health endpoint to HEALTHCHECK_PATH                                                       | [Health endpoints][]                                      |
+| refuses to start when HEALTHCHECK_PATH is not an absolute URL path                                         | [Health endpoints][]                                      |
+| hands /health to the application when ENABLE_HEALTH_ENDPOINT is false                                      | [Health endpoints][]                                      |
+| refuses the internal /\_\_health endpoint to clients outside the container                                 | [Health checks][], [Health endpoints][]                   |
+| fails the healthcheck while PHP-FPM is stopped and passes it again once PHP-FPM is back                    | [Health checks][]                                         |
+| serves the PHP-FPM status and ping pages to loopback only when ENABLE_FPM_STATUS is true                   | [PHP-FPM status](../docs/configuration.md#php-fpm-status) |
 
 #### `users.bats`: users, privileges and file ownership
 
@@ -177,6 +178,21 @@ list. bats-core is checked out at a pinned commit; the scripts are `.github/scri
 | runs yii migrate as www-data in root mode                                                               | [Yii migrations][]                                      |
 | stops when a migration fails, because FAIL_ON_MIGRATION_ERROR defaults to true                          | [Yii migrations][], [Upgrading from v1][]               |
 | waits for a DB\_\*\_HOST service and continues after the timeout unless FAIL_ON_SERVICE_TIMEOUT is true | [Service wait][]                                        |
+
+#### `application.bats`: the application directory
+
+| Test                                                                                                                 | Guarantee                                                                         |
+| -------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------- |
+| serves the application from APP_PUBLIC_DIR under APP_BASE_DIR, with its published assets                             | [Application directory][], [Configuration][]                                      |
+| serves the application from APP_PUBLIC_DIR under APP_BASE_DIR as www-data by default                                 | [Application directory][]                                                         |
+| prepares APP_BASE_DIR as the --user: runtime/, assets/ and uploads/ of APP_PUBLIC_DIR, Composer, migrations          | [Application directory][], [Startup sequence][], [Composer][], [Yii migrations][] |
+| prepares APP_BASE_DIR as www-data by default: runtime/, assets/ and uploads/ of APP_PUBLIC_DIR, Composer, migrations | [Application directory][], [Startup sequence][], [Composer][], [Yii migrations][] |
+| keeps /var/www/app and web/ when APP_BASE_DIR and APP_PUBLIC_DIR are removed from the container environment          | [Application directory][] (accepted values)                                       |
+| serves APACHE_DOCUMENT_ROOT instead of APP_PUBLIC_DIR when it is set to another directory                            | [Application directory][] (document root), [Apache and HTTPS][]                   |
+| refuses to start when APP_BASE_DIR is not an absolute path, and names the remedy                                     | [Application directory][] (accepted values)                                       |
+| refuses to start when APP_PUBLIC_DIR leads outside APP_BASE_DIR, and names the remedy                                | [Application directory][] (accepted values)                                       |
+| serves an application whose paths use dots, underscores, hyphens and a nested public directory                       | [Application directory][] (accepted values)                                       |
+| refuses to start when APP_BASE_DIR or APP_PUBLIC_DIR has a character other than letters, digits, . \_ - and /        | [Application directory][] (accepted values)                                       |
 
 #### `php.bats`: PHP and the tools of each variant
 
@@ -213,12 +229,16 @@ list. bats-core is checked out at a pinned commit; the scripts are `.github/scri
 
 #### `logs-and-stop.bats`: logs and stopping
 
-| Test                                                                | Guarantee                                                                 |
-| ------------------------------------------------------------------- | ------------------------------------------------------------------------- |
-| writes every request to standard output as one JSON access log line | [Apache and HTTPS][] (`APACHE_ACCESS_LOG`, JSON access logs)              |
-| keeps served health requests out of the access log                  | [Health endpoints][]                                                      |
-| writes no log files inside the container, even as root              | [Upgrading from v1][] ("nothing is logged to files inside the container") |
-| stops cleanly within the 10-second grace period of docker stop      | Intended: `docker stop` must not need to kill the container               |
+| Test                                                                                             | Guarantee                                                                 |
+| ------------------------------------------------------------------------------------------------ | ------------------------------------------------------------------------- |
+| writes every request to standard output as one JSON access log line                              | [Apache and HTTPS][] (`APACHE_ACCESS_LOG`, JSON access logs)              |
+| keeps served health requests out of the access log                                               | [Health endpoints][]                                                      |
+| writes no log files inside the container, even as root                                           | [Upgrading from v1][] ("nothing is logged to files inside the container") |
+| stops cleanly within the 10-second grace period of docker stop                                   | [Stopping][], README [Stopping](../README.md#stopping)                    |
+| lets a request in flight finish before it stops, within the grace period, in each privilege mode | [Stopping][], README [Stopping](../README.md#stopping)                    |
+| stops within the grace period when a request outlasts APACHE_GRACEFUL_SHUTDOWN_TIMEOUT           | [Stopping][]                                                              |
+| lets a running request finish when PHP-FPM alone is stopped while Apache serves                  | [Stopping][] (PHP-FPM alone)                                              |
+| declares SIGTERM, on which supervisord stops Apache and PHP-FPM gracefully, as its stop signal   | [Stopping][]                                                              |
 
 #### `extending.bats`: extending the image
 
@@ -226,6 +246,27 @@ list. bats-core is checked out at a pinned commit; the scripts are `.github/scri
 | --------------------------------------------------------------------------------------- | ----------------------- |
 | install-extensions adds an extension in a derived image and removes the toolchain again | [Extending the image][] |
 | install-extensions refuses to run without root and says what to add to the Dockerfile   | [Extending the image][] |
+
+#### `hooks.bats`: startup hooks of derived images
+
+| Test                                                                                                         | Guarantee                                  |
+| ------------------------------------------------------------------------------------------------------------ | ------------------------------------------ |
+| runs the \*.sh hooks of /etc/entrypoint.d in version order, as www-data or as the --user, before the command | [Startup hooks][], [Extending the image][] |
+| passes the command of docker run to the hooks as arguments                                                   | [Startup hooks][]                          |
+| stops the startup when a hook fails, and names the hook                                                      | [Startup hooks][]                          |
+| runs the hooks of a derived image as root in root mode                                                       | [Startup hooks][] (as which user)          |
+| follows a symlinked /etc/entrypoint.d and hooks that link to files of root, in each privilege mode           | [Startup hooks][] (which, root mode)       |
+| refuses in root mode the hooks of a directory that root does not own, links to files of root included        | [Startup hooks][] (root mode)              |
+| runs a hook that links to a file another user can change, except in root mode                                | [Startup hooks][] (root mode)              |
+| ships /etc/entrypoint.d empty and owned by root                                                              | [Startup hooks][], [Extending the image][] |
+
+#### `labels.bats`: image labels
+
+| Test                                                                                                          | Guarantee        |
+| ------------------------------------------------------------------------------------------------------------- | ---------------- |
+| carries the OCI title, description, source, documentation, licenses, vendor, version and base image labels    | [Image labels][] |
+| names its PHP version and variant under the io.github.yii2-extensions namespace and under the earlier keys    | [Image labels][] |
+| names its Apache and Debian versions under the io.github.yii2-extensions namespace and under the earlier keys | [Image labels][] |
 
 ### Known failures
 
@@ -240,6 +281,10 @@ listed here with what was observed, until the image is fixed.
   until it is ready; `start_container` starts the image as it is; `run_app` and `run_container` run a one-off command or
   a startup that must fail; `run_in_image` runs one command without the entrypoint. Arguments of the form `NAME=value`
   are container environment variables, anything else goes to `docker run`.
+- The fixture is mounted at `/var/www/app`; `APP_TARGET=/app start_app APP_BASE_DIR=/app` mounts it elsewhere.
+  `share_app` makes the copy writable for the image's own `www-data`, and the test cleanup hands what it created back.
+- `start_slow_request` sends a slow request and returns once PHP runs it (the fixture's marker, not a fixed wait);
+  `finish_slow_request` collects its answer, and `stop_during_slow_request` stops the container in between.
 - Use `only_for_variants prod` (or `dev full`) for a behavior of some variants only.
 - When a test shows that the image does not meet a documented behavior, report the defect and mark the test with
   `known_failure "reason"` until the image is fixed; it is then reported as skipped with that reason.
@@ -254,6 +299,9 @@ shaped like a Yii one, without dependencies, so Composer runs offline:
   JSON describing the request, the user that ran it and the effective PHP settings.
 - `web/responses.php`: answers with an application error, cookies or its own Content-Security-Policy on request, for the
   checks that Apache passes them through.
+- `web/slow.php`: answers after `?seconds=` (three by default) of sleeping, or of computing with `?busy=1`, which a
+  signal cannot cut short; with `?marker=NAME` it first creates `/tmp/NAME.started`. It serves the checks that a request
+  in flight finishes when the container or PHP-FPM stops.
 - `yii`: a stand-in for the Yii console script that prints the command it received and the user that ran it, and fails
   when `FIXTURE_MIGRATION_FAILS=1`.
 
@@ -320,16 +368,20 @@ installation and activation checks.
 [Back to documentation](../README.md#documentation)
 
 [Apache and HTTPS]: configuration.md#apache-and-https
+[Application directory]: configuration.md#application-directory
 [Composer]: configuration.md#composer
 [Composer and console commands]: examples.md#composer-and-console-commands
 [Configuration]: ../README.md#configuration
 [Extending the image]: ../README.md#extending-the-image
 [Health checks]: ../README.md#health-checks
 [Health endpoints]: configuration.md#health-endpoints
+[Image labels]: ../README.md#image-labels
 [Match the document root]: installation.md#match-the-document-root
 [PHP]: configuration.md#php
 [Service wait]: configuration.md#service-wait
+[Startup hooks]: configuration.md#startup-hooks
 [Startup sequence]: configuration.md#startup-sequence
+[Stopping]: configuration.md#stopping
 [Upgrading from v1]: ../README.md#upgrading-from-v1
 [Users and privileges]: ../README.md#users-and-privileges
 [Variants]: ../README.md#variants
