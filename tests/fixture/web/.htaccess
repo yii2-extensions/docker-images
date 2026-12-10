@@ -1,0 +1,5 @@
+# Front-controller rules as a Yii application ships them in web/.htaccess.
+RewriteEngine on
+RewriteCond %{REQUEST_FILENAME} !-f
+RewriteCond %{REQUEST_FILENAME} !-d
+RewriteRule . index.php

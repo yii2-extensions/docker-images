@@ -26,7 +26,7 @@ Read the matching `README.md` and only the relevant guide:
 - `docs/installation.md`: requirements, tags, setup.
 - `docs/configuration.md`: startup flags, permissions, FPM and Xdebug.
 - `docs/examples.md`: mounts, console commands, diagnostics.
-- `docs/testing.md`: stack versus application checks.
+- `docs/testing.md`: image contract tests, stack checks and application checks.
 
 Use hosted pages or snapshots only when their source revision matches. If matching guides are unavailable or offline,
 inspect available local guides, Dockerfiles, scripts and image configuration, and state the limits. Do not substitute

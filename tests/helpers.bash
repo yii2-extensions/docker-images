@@ -1,0 +1,426 @@
+# shellcheck shell=bash
+#==============================================================================
+# Shared mechanics of the image contract tests
+#
+# Every test file loads this file (`load helpers`). It starts containers from the image under test, waits until they
+# are ready, sends requests and compares results, so that the tests themselves read as statements.
+#
+# Set by tests/run.sh:
+#   IMAGE              image under test: a local tag, or a reference by digest (name@sha256:...)
+#   IMAGE_VARIANT      prod, dev or full
+#   IMAGE_PHP_VERSION  PHP version the image is built for, such as 8.5
+#   CONTRACT_RUN_ID    unique id of the run, part of the name of every container and image the tests create
+#   CONTRACT_BUILDER   Buildx builder with the docker driver, used to build derived images
+#
+# Arguments of the start and run helpers: NAME=value with an upper-case NAME is an environment variable of the
+# container; anything else is passed to `docker run` as it is (for example `--user root`). Every container they start
+# also gets COMPOSER_DISABLE_NETWORK=1: the fixture has no dependencies, so Composer never needs the network.
+#
+# Containers are named image-contract-<run id>-<test number>-<n> and removed after each test, together with the
+# derived images the test built (see teardown). Nothing else on the Docker host is touched.
+#==============================================================================
+
+bats_require_minimum_version 1.5.0
+
+# The application every test serves: tests/fixture, copied to APP_DIR once per test.
+FIXTURE_DIR="${BATS_TEST_DIRNAME}/fixture"
+APP_DIR="${BATS_TEST_TMPDIR-}/app"
+
+# The host user. A project mounted from the host belongs to it, as in the README quick start.
+HOST_USER="$(id -u):$(id -g)"
+
+# The image build_derived_image builds, one per test.
+DERIVED_IMAGE="image-contract-${CONTRACT_RUN_ID-}-${BATS_SUITE_TEST_NUMBER-}-derived"
+
+#------------------------------------------------------------------------------
+# Containers
+#------------------------------------------------------------------------------
+
+# Usage: prepare_app
+# Copies the fixture to APP_DIR, once per test, so a test can change the application before the container starts.
+prepare_app() {
+    if [[ ! -d "$APP_DIR" ]]; then
+        cp -R "$FIXTURE_DIR" "$APP_DIR"
+    fi
+}
+
+# Usage: start_app [NAME=value | docker run option]...
+# Starts the image the way the README quick start does: as the host user, with the fixture mounted at /var/www/app
+# from APP_DIR, and HTTP and HTTPS published on loopback. Waits until it is ready; sets APP, HTTP_URL and HTTPS_URL.
+# Do not pass `--user root` here: use start_container, which mounts nothing, so no host file changes its owner.
+start_app() {
+    prepare_app
+    start_container --user "$HOST_USER" --volume "${APP_DIR}:/var/www/app:Z" "$@"
+}
+
+# Usage: start_container [NAME=value | docker run option]...
+# Starts the image as it is, with its own user and nothing mounted, and HTTP and HTTPS published on loopback. Waits
+# until the container is ready and sets APP (its name), HTTP_URL and HTTPS_URL. The published container ports follow
+# APACHE_HTTP_PORT and APACHE_HTTPS_PORT when they are among the arguments.
+start_container() {
+    docker_options "$@"
+    new_container
+    APP="$CONTAINER"
+    docker run --detach --pull never --name "$APP" --label "image-contract.run=${CONTRACT_RUN_ID}" \
+        --env COMPOSER_DISABLE_NETWORK=1 \
+        --publish "127.0.0.1::${CONTAINER_HTTP_PORT}" --publish "127.0.0.1::${CONTAINER_HTTPS_PORT}" \
+        "${DOCKER_OPTIONS[@]}" "$IMAGE" >/dev/null
+    wait_until_ready
+    HTTP_URL="http://$(docker port "$APP" "${CONTAINER_HTTP_PORT}/tcp" | head -n 1)"
+    HTTPS_URL="https://$(docker port "$APP" "${CONTAINER_HTTPS_PORT}/tcp" | head -n 1)"
+}
+
+# Usage: run_app [NAME=value | docker run option]... [-- command [argument...]]
+# Runs the image in the foreground like `docker run IMAGE command`, as the host user with the fixture mounted at
+# /var/www/app from APP_DIR, so the entrypoint prepares the application first. Prints the output (standard output and
+# standard error) and returns the exit status of the container. Without a command the image starts its stack, which
+# suits a startup that must fail; it is stopped after 120 seconds otherwise. Use it with `run`.
+run_app() {
+    prepare_app
+    run_container --user "$HOST_USER" --volume "${APP_DIR}:/var/www/app:Z" "$@"
+}
+
+# Usage: run_container [NAME=value | docker run option]... [-- command [argument...]]
+# Same as run_app for the image as it is, with its own user and nothing mounted.
+run_container() {
+    local -a arguments=() command=()
+    while (($# > 0)); do
+        if [[ "$1" == -- ]]; then
+            shift
+            command=("$@")
+            break
+        fi
+        arguments+=("$1")
+        shift
+    done
+    docker_options "${arguments[@]}"
+    new_container
+    timeout 120 docker run --pull never --name "$CONTAINER" --label "image-contract.run=${CONTRACT_RUN_ID}" \
+        --env COMPOSER_DISABLE_NETWORK=1 "${DOCKER_OPTIONS[@]}" "$IMAGE" "${command[@]}" 2>&1
+}
+
+# Usage: run_in_image command [argument...]
+# Runs one command in a new container of the image as the image user, without the entrypoint. Prints its output and
+# returns its exit status; Docker returns 127 when the command does not exist in the image.
+run_in_image() {
+    new_container
+    docker run --pull never --name "$CONTAINER" --label "image-contract.run=${CONTRACT_RUN_ID}" \
+        --entrypoint "$1" "$IMAGE" "${@:2}" 2>&1
+}
+
+# Usage: build_derived_image <Dockerfile on standard input>
+# Builds DERIVED_IMAGE from the Dockerfile on standard input, without a build context. The builder uses the docker
+# driver, so FROM finds the image under test in the local image store and never pulls it from a registry.
+build_derived_image() {
+    printf '%s\n' "$DERIVED_IMAGE" >>"${BATS_TEST_TMPDIR}/images"
+    docker buildx build --builder "$CONTRACT_BUILDER" --load --provenance=false --progress=plain \
+        --label "image-contract.run=${CONTRACT_RUN_ID}" --tag "$DERIVED_IMAGE" - 2>&1
+}
+
+# Usage: run_in_derived_image command [argument...]
+# Same as run_in_image for the image that build_derived_image built.
+run_in_derived_image() {
+    IMAGE="$DERIVED_IMAGE" run_in_image "$@"
+}
+
+# Usage: make_certificate <directory> <host name>
+# Writes a self-signed certificate for the host name (cert.pem) and its key (key.pem) into the directory, owned by
+# the host user. The image's own openssl does the work, so the host needs none.
+make_certificate() {
+    mkdir -p "$1"
+    new_container
+    docker run --rm --pull never --name "$CONTAINER" --user "$HOST_USER" --volume "$1:/certificate:Z" \
+        --entrypoint openssl "$IMAGE" req -x509 -newkey rsa:2048 -nodes -days 1 -subj "/CN=$2" \
+        -addext "subjectAltName=DNS:$2" -keyout /certificate/key.pem -out /certificate/cert.pem 2>&1
+}
+
+# Waits until the healthcheck command of the image passes inside APP, up to 60 seconds. Fails when the container stops
+# or is not ready in time; teardown then prints its log.
+wait_until_ready() {
+    local deadline=$((SECONDS + 60))
+    while ((SECONDS < deadline)); do
+        if docker exec "$APP" healthcheck >/dev/null 2>&1; then
+            return 0
+        fi
+        if [[ "$(docker inspect --format '{{.State.Running}}' "$APP")" != true ]]; then
+            printf 'Container %s stopped during startup.\n' "$APP" >&2
+            return 1
+        fi
+        sleep 0.25
+    done
+    printf 'Container %s was not ready within 60 seconds.\n' "$APP" >&2
+    return 1
+}
+
+# Usage: wait_for_docker_health <status> [seconds]
+# Waits until Docker reports the health status (healthy, unhealthy) of APP, up to 90 seconds by default.
+wait_for_docker_health() {
+    local deadline=$((SECONDS + ${2:-90})) status=""
+    while ((SECONDS < deadline)); do
+        status="$(docker inspect --format '{{.State.Health.Status}}' "$APP")"
+        if [[ "$status" == "$1" ]]; then
+            return 0
+        fi
+        sleep 1
+    done
+    printf 'Docker health status of %s: expected %s, still %s.\n' "$APP" "$1" "$status" >&2
+    return 1
+}
+
+# Prints "<program> <uid>" for each Apache, PHP-FPM and supervisord process of APP, one line per distinct pair, sorted.
+# Processes that Docker starts for the healthcheck or `docker exec` are left out.
+stack_users() {
+    docker top "$APP" -o pid,uid,comm | awk 'NR > 1 && $3 ~ /^(apache2|php-fpm|supervisord)$/ { print $3, $2 }' |
+        sort -u
+}
+
+# Prints what APP wrote to standard output.
+container_stdout() {
+    docker logs "$APP" 2>/dev/null
+}
+
+# Usage: wait_for_access_log <url path>
+# Waits up to 10 seconds for the access log line (a JSON object on standard output) of a request to the path, and
+# prints it.
+wait_for_access_log() {
+    local deadline=$((SECONDS + 10)) line=""
+    while ((SECONDS < deadline)); do
+        line="$(container_stdout | grep -F "\"url\":\"$1\"" | grep '^{' | tail -n 1 || true)"
+        if [[ -n "$line" ]]; then
+            printf '%s\n' "$line"
+            return 0
+        fi
+        sleep 0.25
+    done
+    printf 'No access log line for %s on standard output.\n' "$1" >&2
+    return 1
+}
+
+#------------------------------------------------------------------------------
+# HTTP requests to APP (paths are relative to HTTP_URL or HTTPS_URL; a full URL is used as it is)
+#------------------------------------------------------------------------------
+
+# Usage: http_get <path> [curl option...]
+# Prints the body of an HTTP request; fails when the connection fails.
+http_get() {
+    curl --silent --show-error --max-time 10 "${@:2}" "$(url "$HTTP_URL" "$1")"
+}
+
+# Usage: https_get <path> [curl option...]
+# Prints the body of an HTTPS request, accepting the self-signed certificate the image generates.
+https_get() {
+    curl --silent --show-error --max-time 10 --insecure "${@:2}" "$(url "$HTTPS_URL" "$1")"
+}
+
+# Usage: http_status <path> [curl option...]
+# Prints the status code of an HTTP request, or 000 when nothing answers.
+http_status() {
+    curl --silent --output /dev/null --write-out '%{http_code}' --max-time 10 "${@:2}" "$(url "$HTTP_URL" "$1")" ||
+        true
+}
+
+# Usage: https_status <path> [curl option...]
+# Prints the status code of an HTTPS request, or 000 when nothing answers.
+https_status() {
+    http_status "$(url "$HTTPS_URL" "$1")" --insecure "${@:2}"
+}
+
+# Usage: http_headers <path> [curl option...]
+# Prints the response headers of an HTTP request, one per line.
+http_headers() {
+    curl --silent --show-error --max-time 10 --dump-header - --output /dev/null "${@:2}" "$(url "$HTTP_URL" "$1")" |
+        tr -d '\r'
+}
+
+# Usage: https_headers <path> [curl option...]
+# Prints the response headers of an HTTPS request, one per line.
+https_headers() {
+    http_headers "$(url "$HTTPS_URL" "$1")" --insecure "${@:2}"
+}
+
+# Usage: header_values <header name> <headers>
+# Prints the values of one header from http_headers output, one per line; header names are case-insensitive.
+header_values() {
+    awk -v name="${1,,}:" 'index(tolower($0), name) == 1 { sub(/^[^:]*:[ \t]*/, ""); print }' <<<"$2"
+}
+
+# Usage: http_redirect <path> <host name>
+# Prints the status code and the redirect target of an HTTP request sent for the host name.
+http_redirect() {
+    curl --silent --output /dev/null --write-out '%{http_code} %{redirect_url}' --max-time 10 --header "Host: $2" \
+        "$(url "$HTTP_URL" "$1")"
+}
+
+# Usage: https_get_verified <path> <host name> <certificate file>
+# Prints the body of an HTTPS request to the host name that trusts only the given certificate, so it succeeds only
+# when the container presents that certificate.
+https_get_verified() {
+    local port="${HTTPS_URL##*:}"
+    curl --silent --show-error --max-time 10 --cacert "$3" --resolve "$2:${port}:127.0.0.1" "https://$2:${port}$1"
+}
+
+url() {
+    if [[ "$2" == /* ]]; then
+        printf '%s%s' "$1" "$2"
+    else
+        printf '%s' "$2"
+    fi
+}
+
+#------------------------------------------------------------------------------
+# Assertions: each prints what it expected and what it got, and fails the test
+#------------------------------------------------------------------------------
+
+# Usage: assert_equal <expected> <actual> [<what>]
+assert_equal() {
+    if [[ "$1" != "$2" ]]; then
+        printf '%s\n  expected: %s\n  actual:   %s\n' "${3:-Values differ}" "$1" "$2" >&2
+        return 1
+    fi
+}
+
+# Usage: assert_contains <text> <expected part>
+assert_contains() {
+    if [[ "$1" != *"$2"* ]]; then
+        printf 'Expected to find: %s\n  in: %s\n' "$2" "$1" >&2
+        return 1
+    fi
+}
+
+# Usage: assert_not_contains <text> <unexpected part>
+assert_not_contains() {
+    if [[ "$1" == *"$2"* ]]; then
+        printf 'Did not expect to find: %s\n  in: %s\n' "$2" "$1" >&2
+        return 1
+    fi
+}
+
+# Usage: assert_json <document> <jq condition>
+# Succeeds when the jq condition is true for the JSON document.
+assert_json() {
+    if ! jq --exit-status "$2" >/dev/null 2>&1 <<<"$1"; then
+        printf 'JSON condition not met: %s\n  document: %s\n' "$2" "$1" >&2
+        return 1
+    fi
+}
+
+# Usage: assert_less_than <value> <limit> [<what>]
+assert_less_than() {
+    if ! (($1 < $2)); then
+        printf '%s: expected less than %s, got %s\n' "${3:-Value}" "$2" "$1" >&2
+        return 1
+    fi
+}
+
+# Usage: assert_owner <uid> <path>
+assert_owner() {
+    assert_equal "$1" "$(stat -c %u "$2")" "Owner (uid) of ${2#"${APP_DIR}/"}"
+}
+
+# Usage: assert_directory <path>
+assert_directory() {
+    if [[ ! -d "$1" ]]; then
+        printf 'Expected a directory: %s\n' "$1" >&2
+        return 1
+    fi
+}
+
+# Usage: assert_file <path>
+assert_file() {
+    if [[ ! -f "$1" ]]; then
+        printf 'Expected a file: %s\n' "$1" >&2
+        return 1
+    fi
+}
+
+# Usage: assert_missing <path>
+assert_missing() {
+    if [[ -e "$1" ]]; then
+        printf 'Expected nothing at: %s\n' "$1" >&2
+        return 1
+    fi
+}
+
+#------------------------------------------------------------------------------
+# Test selection
+#------------------------------------------------------------------------------
+
+# Usage: only_for_variants <variant>...
+# Skips the test unless the image is one of the variants.
+only_for_variants() {
+    local variant variants="$*"
+    for variant in "$@"; do
+        if [[ "$IMAGE_VARIANT" == "$variant" ]]; then
+            return 0
+        fi
+    done
+    skip "applies to ${variants// / and } only"
+}
+
+# Usage: known_failure <reason>
+# Marks a documented behaviour that the image does not meet yet. The test is reported as skipped with the reason, so
+# the gate stays usable while the defect is open; remove the call together with the fix.
+known_failure() {
+    skip "known failure: $1"
+}
+
+#------------------------------------------------------------------------------
+# Internals
+#------------------------------------------------------------------------------
+
+# Usage: lines <line>...
+# Prints its arguments one per line, to compare with multi-line output.
+lines() {
+    printf '%s\n' "$@"
+}
+
+# Sets DOCKER_OPTIONS from start/run arguments and CONTAINER_HTTP_PORT and CONTAINER_HTTPS_PORT from the port
+# variables among them.
+docker_options() {
+    local argument
+    DOCKER_OPTIONS=()
+    CONTAINER_HTTP_PORT=80
+    CONTAINER_HTTPS_PORT=443
+    for argument in "$@"; do
+        if [[ "$argument" =~ ^[A-Z][A-Z0-9_]*= ]]; then
+            DOCKER_OPTIONS+=(--env "$argument")
+            case "$argument" in
+                APACHE_HTTP_PORT=*) CONTAINER_HTTP_PORT="${argument#*=}" ;;
+                APACHE_HTTPS_PORT=*) CONTAINER_HTTPS_PORT="${argument#*=}" ;;
+            esac
+        else
+            DOCKER_OPTIONS+=("$argument")
+        fi
+    done
+}
+
+# Sets CONTAINER to a new container name and records it for teardown. The record also numbers the names, because
+# `run` calls helpers in a subshell, where a counter variable would not survive.
+new_container() {
+    local record="${BATS_TEST_TMPDIR}/containers" count=0
+    if [[ -f "$record" ]]; then
+        count="$(wc -l <"$record")"
+    fi
+    CONTAINER="image-contract-${CONTRACT_RUN_ID}-${BATS_SUITE_TEST_NUMBER}-$((count + 1))"
+    printf '%s\n' "$CONTAINER" >>"$record"
+}
+
+# Runs after every test: when the test failed, prints the last log lines of each container it started; then removes
+# those containers and the derived images the test built.
+teardown() {
+    local name
+    if [[ -f "${BATS_TEST_TMPDIR}/containers" ]]; then
+        while IFS= read -r name; do
+            if [[ -z "${BATS_TEST_COMPLETED:-}" ]] && docker container inspect "$name" >/dev/null 2>&1; then
+                printf -- '--- last 40 log lines of %s ---\n' "$name"
+                docker logs --tail 40 "$name" 2>&1 || true
+            fi
+            docker rm --force "$name" >/dev/null 2>&1 || true
+        done <"${BATS_TEST_TMPDIR}/containers"
+    fi
+    if [[ -f "${BATS_TEST_TMPDIR}/images" ]]; then
+        while IFS= read -r name; do
+            docker image rm --force "$name" >/dev/null 2>&1 || true
+        done <"${BATS_TEST_TMPDIR}/images"
+    fi
+}

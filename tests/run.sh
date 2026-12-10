@@ -1,0 +1,107 @@
+#!/usr/bin/env bash
+#==============================================================================
+# Runs the image contract tests (tests/*.bats) against one local image.
+#
+# Usage: bash tests/run.sh IMAGE [bats option...] [test file...]
+#
+#   bash tests/run.sh ghcr.io/yii2-extensions/apache:8.5-debian-dev
+#   bash tests/run.sh ghcr.io/yii2-extensions/apache:8.5-debian-dev --filter 'HTTP/2' tests/serving.bats
+#
+# Requirements: Bash, Docker with a local rootful Linux daemon without user-namespace remapping, curl, jq, and
+# bats-core 1.5 or newer. The image must already exist locally; nothing is pulled, pushed or published. The tests run
+# as the calling user, which must not be root, because they compare the owners of the files a container creates in a
+# bind mount with that user.
+#
+# Environment (all optional):
+#   BATS                     bats executable (default: bats on PATH)
+#   IMAGE_PHP_VERSION        PHP version the image must run (default: its php.version label)
+#   IMAGE_VARIANT            prod, dev or full (default: its build.type label)
+#   PHP_EXTENSIONS_PROD      extension lists of a build that differs from the documented ones (as in
+#   PHP_EXTENSIONS_DEV       docker-bake.hcl); php.bats checks these instead
+#   PHP_EXTENSIONS_FULL
+#   CONTRACT_BUILDER         Buildx builder with the docker driver for derived images (default: the builder of the
+#                            current Docker context)
+#
+# Every container and derived image the tests create is named image-contract-<run id>-... and removed after its test;
+# an interrupted run is cleaned up on exit by the same run id.
+#==============================================================================
+set -euo pipefail
+
+tests_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+
+die() {
+    printf 'tests/run.sh: %s\n' "$1" >&2
+    exit 2
+}
+
+label() {
+    docker image inspect --format "{{index .Config.Labels \"$1\"}}" "$IMAGE"
+}
+
+[[ $# -ge 1 && "$1" != -* ]] || die "Usage: bash tests/run.sh IMAGE [bats option...] [test file...]"
+IMAGE="$1"
+shift
+
+bats_bin="${BATS:-bats}"
+for command in docker curl jq "$bats_bin"; do
+    command -v "$command" >/dev/null || die "Missing command: ${command}."
+done
+[[ "$(id -u)" -ne 0 ]] || die "Run as a non-root user: the tests compare file owners with the calling user."
+
+# File owners in a bind mount must match the host user, which rootless Docker and user-namespace remapping change.
+while IFS= read -r option; do
+    case "${option%%,*}" in
+        name=rootless | name=userns) die "Rootless Docker and user-namespace remapping are not supported." ;;
+    esac
+done < <(docker info --format '{{range .SecurityOptions}}{{println .}}{{end}}')
+endpoint="${DOCKER_HOST:-$(docker context inspect --format '{{.Endpoints.docker.Host}}')}"
+[[ "$endpoint" == unix://* ]] || die "Use a local Docker daemon (unix socket); the tests bind-mount local files."
+
+docker image inspect "$IMAGE" >/dev/null 2>&1 || die "Image ${IMAGE} not found locally; build or pull it first."
+
+IMAGE_VARIANT="${IMAGE_VARIANT:-$(label build.type)}"
+IMAGE_PHP_VERSION="${IMAGE_PHP_VERSION:-$(label php.version)}"
+[[ "$IMAGE_VARIANT" =~ ^(prod|dev|full)$ ]] || die "Unknown variant '${IMAGE_VARIANT}'; set IMAGE_VARIANT."
+[[ "$IMAGE_PHP_VERSION" =~ ^[0-9]+\.[0-9]+$ ]] || die "Unknown PHP version '${IMAGE_PHP_VERSION}'; set IMAGE_PHP_VERSION."
+
+CONTRACT_BUILDER="${CONTRACT_BUILDER:-$(docker context show)}"
+builder_details="$(docker buildx inspect "$CONTRACT_BUILDER" 2>/dev/null || true)"
+[[ "$builder_details" =~ (^|$'\n')Driver:[[:space:]]+docker($'\n'|$) ]] ||
+    die "Builder '${CONTRACT_BUILDER}' must use the docker driver; set CONTRACT_BUILDER."
+
+CONTRACT_RUN_ID="$(date +%s)$$"
+export IMAGE IMAGE_VARIANT IMAGE_PHP_VERSION CONTRACT_BUILDER CONTRACT_RUN_ID
+
+# Safety net for an interrupted run: removes what is still labeled with this run id.
+cleanup() {
+    local status=$?
+    local -a leftovers
+    mapfile -t leftovers < <(docker ps --all --quiet --filter "label=image-contract.run=${CONTRACT_RUN_ID}")
+    if [[ ${#leftovers[@]} -gt 0 ]]; then
+        docker rm --force "${leftovers[@]}" >/dev/null || true
+    fi
+    mapfile -t leftovers < <(docker image ls --quiet --filter "label=image-contract.run=${CONTRACT_RUN_ID}" | sort -u)
+    if [[ ${#leftovers[@]} -gt 0 ]]; then
+        docker image rm --force "${leftovers[@]}" >/dev/null || true
+    fi
+    exit "$status"
+}
+trap cleanup EXIT
+
+# Without test files among the arguments, run every file of the suite.
+run_all=true
+for argument in "$@"; do
+    if [[ "$argument" == *.bats ]]; then
+        run_all=false
+    fi
+done
+files=()
+if [[ "$run_all" == true ]]; then
+    files=("$tests_dir"/*.bats)
+fi
+
+printf 'Image under test: %s\n' "$IMAGE"
+docker image inspect --format '  id {{.Id}}, platform {{.Os}}/{{.Architecture}}, user {{.Config.User}}' "$IMAGE"
+printf '  variant %s, PHP %s, run id %s\n' "$IMAGE_VARIANT" "$IMAGE_PHP_VERSION" "$CONTRACT_RUN_ID"
+
+"$bats_bin" "$@" "${files[@]}"

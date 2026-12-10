@@ -1,0 +1,12 @@
+#!/usr/bin/env php
+<?php
+
+declare(strict_types=1);
+
+// Stand-in for the Yii console script. It prints the command it received and the user that ran it, so the tests can
+// see that the entrypoint ran `yii migrate` and as whom. FIXTURE_MIGRATION_FAILS=1 makes it fail like a broken
+// migration.
+
+fwrite(STDOUT, sprintf("fixture yii %s (uid %d)\n", implode(' ', array_slice($argv, 1)), posix_geteuid()));
+
+exit(getenv('FIXTURE_MIGRATION_FAILS') === '1' ? 1 : 0);
