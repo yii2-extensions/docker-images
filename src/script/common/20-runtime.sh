@@ -86,16 +86,17 @@ runtime_unwritable() {
 #
 # A pool file hands its values to PHP as they are written: the text `E_ALL & ~E_DEPRECATED` is not evaluated there and
 # PHP reads it as 0, so web requests would report no error at all. PHP evaluates the expression here instead; a value
-# that is not an expression of error constants, numbers and the operators `& | ^ ~ ( )` stops the startup.
+# that is not an expression of error constants, numbers (`-1` included) and the operators `& | ^ ~ ( )` stops the
+# startup.
 php_error_reporting_resolve() {
     local expression="${PHP_ERROR_REPORTING:-E_ALL & ~E_DEPRECATED}" level
 
     # shellcheck disable=SC2016 # PHP code: $argv is PHP's, not the shell's
-    if [[ ! "$expression" =~ ^[A-Z_0-9\ \&\|\^~\(\)]+$ ]] \
+    if [[ ! "$expression" =~ ^[A-Z_0-9\ \&\|\^~\(\)-]+$ ]] \
         || ! level="$(php -r 'echo eval("return (int) (" . $argv[1] . ");");' -- "$expression" 2>/dev/null)" \
         || [[ ! "$level" =~ ^-?[0-9]+$ ]]; then
         log ERROR "PHP_ERROR_REPORTING is not an error level: ${expression}"
-        log INFO "Remedy: use error constants, numbers and the operators & | ^ ~ ( ), for example 'E_ALL & ~E_DEPRECATED'"
+        log INFO "Remedy: use error constants, numbers and & | ^ ~ ( ), for example 'E_ALL & ~E_DEPRECATED' or -1"
         exit 1
     fi
 

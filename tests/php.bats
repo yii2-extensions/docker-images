@@ -122,6 +122,8 @@ variant_extensions() {
 
     assert_json "$(http_get /site/index)" '.ini.error_reporting == (.constants.E_ERROR + .constants.E_WARNING)'
 
+    run -0 run_app PHP_ERROR_REPORTING=-1 -- true
+
     run -1 run_app PHP_ERROR_REPORTING='system("id")' -- true
 
     assert_contains "$output" "PHP_ERROR_REPORTING is not an error level"
