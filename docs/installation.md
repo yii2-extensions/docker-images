@@ -42,13 +42,13 @@ missing or denied manifest can mean a wrong tag or registry access problem; do n
 tags require a pull and container recreation to adopt updates.
 
 To confirm that a digest was published by this repository's release workflow, verify its cosign signature and read its
-SBOM and provenance as shown in [Verify an image](../README.md#verify-an-image). Frozen tags of v2.5.0 and earlier
-releases are not signed.
+SBOM and provenance as shown in [Verify an image](../README.md#verify-an-image). Frozen tags are signed from v2.7.0;
+those of v2.6.0 and earlier releases are not.
 
-Frozen tags are kept for ever, with everything they reference and their signatures. A weekly
-[registry cleanup](testing.md#registry-cleanup) lists, and once the maintainers switch deletion on removes, every image
-version that no tag reaches and that is more than 14 days old, such as the digests a rolling tag left behind. To pin a
-digest for longer, pin the digest of a frozen tag.
+Frozen tags are kept for ever, with everything they reference; their signatures are kept in the `signatures` package. A
+weekly [registry cleanup](testing.md#registry-cleanup) lists, and once the maintainers switch deletion on removes, every
+image version that no tag reaches and that is more than 14 days old, such as the digests a rolling tag left behind. To
+pin a digest for longer, pin the digest of a frozen tag.
 
 ## Match the document root
 

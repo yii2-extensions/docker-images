@@ -8,8 +8,10 @@
 # The signing certificate comes from Sigstore's Fulcio for the GitHub Actions OIDC token of the running job (the job
 # needs `id-token: write`); it names the workflow file and ref, for example
 # `https://github.com/<owner>/<repository>/.github/workflows/release.yml@refs/tags/v2.6.0`. The signature is recorded
-# in Sigstore's public transparency log and stored in the registry as an artifact referring to the signed digest, so
-# the job also needs push access to the registry. Signing a digest again (a re-run) adds a signature.
+# in Sigstore's public transparency log and stored in the registry as an artifact referring to the signed digest, in
+# the `signatures` package next to the image packages (release-policy.sh; COSIGN_REPOSITORY is set here, whatever the
+# caller exports), so the job also needs push access to the registry. Signing a digest again (a re-run) adds a
+# signature.
 #
 # Environment:
 #   PUBLISHED          JSON handoff of bake-merge.sh (`published` output): the manifest lists to sign.
@@ -32,11 +34,15 @@ source "$(dirname "${BASH_SOURCE[0]}")/release-policy.sh"
 lists="$(release_published "$PUBLISHED")" || die "Invalid PUBLISHED handoff; nothing was signed."
 mapfile -t references < <(cut -d ' ' -f 1 <<<"$lists" | sort -u)
 identity="$(release_identity "$GITHUB_REPOSITORY")"
+COSIGN_REPOSITORY="$(release_signature_repository "${references[@]}")" ||
+    die "The manifest lists do not share one namespace; nothing was signed."
+export COSIGN_REPOSITORY
 
-printf 'Signing %d manifest list(s).\n' "${#references[@]}"
+printf 'Signing %d manifest list(s); signatures go to %s.\n' "${#references[@]}" "$COSIGN_REPOSITORY"
 "$cosign_bin" sign --yes "${references[@]}" || die "cosign sign failed."
 
-summary="## Signed manifest lists"$'\n\n'"Certificate identity \`${identity}\`, issuer \`${RELEASE_OIDC_ISSUER}\`."$'\n\n'
+summary="## Signed manifest lists"$'\n\n'"Certificate identity \`${identity}\`, issuer \`${RELEASE_OIDC_ISSUER}\`,"
+summary+=" signatures in \`${COSIGN_REPOSITORY}\`."$'\n\n'
 for reference in "${references[@]}"; do
     "$cosign_bin" verify --certificate-identity-regexp "$identity" --certificate-oidc-issuer "$RELEASE_OIDC_ISSUER" \
         "$reference" >/dev/null || die "${reference}: the signature does not verify with the documented identity."

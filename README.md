@@ -84,15 +84,17 @@ exist in the registry.
 
 The release workflow signs every manifest list it publishes with
 [cosign](https://docs.sigstore.dev/cosign/system_config/installation/) keyless signing, and every platform image carries
-an SPDX SBOM and a SLSA provenance attestation, in every package. Frozen tags of v2.5.0 and earlier releases carry
-neither; the weekly rebuild adds both to the rolling tags. Resolve the tag to a digest, verify that digest, then use it
-(set `image` to the package of your flavor):
+an SPDX SBOM and a SLSA provenance attestation, in every package. The signatures live in a package of their own,
+`ghcr.io/yii2-extensions/signatures`, so that each image package lists image tags only; `COSIGN_REPOSITORY` tells cosign
+to look there. Frozen tags are signed from v2.7.0; those of v2.6.0 carry the attestations only, and those of v2.5.0 and
+earlier releases neither. The weekly rebuild signs the rolling tags. Resolve the tag to a digest, verify that digest,
+then use it (set `image` to the package of your flavor):
 
 ```bash
 image=ghcr.io/yii2-extensions/apache
 digest="$(docker buildx imagetools inspect "$image:8.5-debian-prod" --format '{{.Manifest.Digest}}')"
 
-cosign verify "$image@$digest" \
+COSIGN_REPOSITORY=ghcr.io/yii2-extensions/signatures cosign verify "$image@$digest" \
     --certificate-oidc-issuer https://token.actions.githubusercontent.com \
     --certificate-identity-regexp '^https://github\.com/yii2-extensions/docker-images/\.github/workflows/release\.yml@refs/(heads/main|tags/v[0-9]+\.[0-9]+\.[0-9]+)$'
 

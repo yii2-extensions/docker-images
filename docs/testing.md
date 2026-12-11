@@ -138,10 +138,14 @@ of its bake target, and the label tests compare them with the image's labels. Th
 digest, into the package of its flavor, with its SBOM and provenance attestations, pulls that digest and runs the suite
 against it, and pushes manifest lists by digest only from the digests that passed; it fails when a planned or pushed
 manifest list holds any image or attestation other than those of the tested digests of its own target. It then signs
-those manifest lists (see [Verify an image](../README.md#verify-an-image)) and only then moves the tags to them, so no
-tag points to an unsigned list. bats-core is checked out at a pinned commit; the scripts are
-`.github/scripts/bake-test.sh`, `.github/scripts/bake-merge.sh`, `.github/scripts/release-sign.sh` and
-`.github/scripts/release-tag.sh`.
+those manifest lists (see [Verify an image](../README.md#verify-an-image)), storing the signatures in the `signatures`
+package, and only then moves the tags to them, so no tag points to an unsigned list. Before any tag moves, the tag job
+verifies every signature again without credentials, as a user does. GHCR creates a package private, so the first release
+that creates the `signatures` package fails there with nothing tagged: make the package public in its settings, then run
+the failed `Tag` job again. The registry build cache lives in the `buildcache` package, one tag per PHP version and
+architecture. Neither is an image: they are packages of their own so that the page of each image package lists image
+tags only. bats-core is checked out at a pinned commit; the scripts are `.github/scripts/bake-test.sh`,
+`.github/scripts/bake-merge.sh`, `.github/scripts/release-sign.sh` and `.github/scripts/release-tag.sh`.
 
 ### What each test checks
 
@@ -409,18 +413,20 @@ shaped like a Yii one, without dependencies, so Composer runs offline:
 
 Every weekly rebuild leaves the previous digests of the rolling tags behind in each package. The `cleanup.yml` workflow
 runs on Tuesdays, a day after the rebuild, and by hand, and handles every image repository of `docker-bake.hcl`, one
-package per flavor (`.github/scripts/registry-cleanup.sh`).
+package per flavor, and the `buildcache` package (`.github/scripts/registry-cleanup.sh`). It does not handle the
+`signatures` package: the signatures of removed digests stay there, a few kilobytes each.
 
 - **Kept, whatever their age:** every tagged version (rolling tags, frozen `-vX.Y.Z` tags, `latest`, and the registry
-  build cache tags `buildcache-<php>-<arch>` of the `apache` package) and everything it reaches by digest: the platform
-  image and attestation manifests of a manifest list, the entries of a nested index, and its signatures, both cosign
-  bundles that name it as their `subject` and the index under its referrers fallback tag `sha256-<hex>`, which GHCR uses
-  as it has no referrers API. Frozen tags are never removed, so every release stays pullable.
+  build cache tags `<php>-<arch>` of the `buildcache` package) and everything it reaches by digest: the platform image
+  and attestation manifests of a manifest list and the entries of a nested index. A signature stored in the same package
+  is kept with what it signs, both a cosign bundle that names it as its `subject` and the index under its referrers
+  fallback tag `sha256-<hex>`, which GHCR uses as it has no referrers API. Frozen tags are never removed, so every
+  release stays pullable.
 - **Kept while young:** every version last updated within 14 days, with everything it reaches the same way. This
   protects a release in progress or being re-run (its lists are pushed by digest and tagged only after signing) and a
   recent digest someone pinned.
-- **Removed:** every other version: the earlier digests of the rolling tags with their platform manifests, attestations
-  and signatures, the per-platform indexes that CI pushes by digest before the merge (the published list copies their
+- **Removed:** every other version: the earlier digests of the rolling tags with their platform manifests and
+  attestations, the per-platform indexes that CI pushes by digest before the merge (the published list copies their
   entries, not the indexes) and superseded build cache manifests. A digest that a rolling tag left can go at the first
   run after the tag moved when it was pushed more than 14 days before; pin the digest of a frozen tag for a fixed image.
 - **Fails closed:** a package whose versions or manifests cannot all be read, or without any live tag, is left untouched
@@ -438,9 +444,9 @@ to delete a version of a public package downloaded more than 5,000 times; the ru
 
 Before switching it on, read the summaries of a few weekly runs: no package may be left untouched or not found, the
 count of versions reached by a live tag must grow with the tags (never zero), no listed version may carry a tag other
-than `sha256-<hex>`, the build cache tags must not be listed, and a listed list digest, checked with
-`docker buildx imagetools inspect`, must be one that no tag points to any more. Note how long the `Plan` job took: the
-first run reads every manifest of every package.
+than `sha256-<hex>`, the build cache tags must not be listed, the `signatures` package must not appear, and a listed
+list digest, checked with `docker buildx imagetools inspect`, must be one that no tag points to any more. Note how long
+the `Plan` job took: the first run reads every manifest of every package.
 
 ## Run an isolated image check
 

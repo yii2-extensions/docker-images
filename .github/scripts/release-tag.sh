@@ -4,9 +4,16 @@
 #
 # Usage: .github/scripts/release-tag.sh
 #
-# Every signature is verified before the first tag moves. A tag is set with `imagetools create` from the list's digest,
-# which copies the list unchanged: the planned list must have that same digest before it is pushed, and every tag must
-# point to it after. Running it again (a re-run) sets the tags to the same digests.
+# Every signature is verified before the first tag moves, in the `signatures` package where release-sign.sh stored it
+# (release-policy.sh; COSIGN_REPOSITORY is set here, whatever the caller exports), first with the credentials of the
+# job and then without any, as a user verifies: GHCR creates a package private, so the first release that creates the
+# `signatures` package stops here until a maintainer makes it public and runs this job again. Without that check the
+# tags would move to lists that nobody outside can verify. The check covers the signature package only: for a digest,
+# cosign does not read the image package, which a maintainer makes public when a flavor is first published.
+#
+# A tag is set with `imagetools create` from the list's digest, which copies the list unchanged: the planned list must
+# have that same digest before it is pushed, and every tag must point to it after. Running it again (a re-run) sets the
+# tags to the same digests.
 #
 # Environment:
 #   PUBLISHED          JSON handoff of bake-merge.sh (`published` output): the manifest lists and their tags.
@@ -31,11 +38,24 @@ lists="$(release_published "$PUBLISHED")" || die "Invalid PUBLISHED handoff; no 
 mapfile -t entries <<<"$lists"
 identity="$(release_identity "$GITHUB_REPOSITORY")"
 
-# First pass: every list must carry a valid signature before any tag moves.
+# First pass: every list must carry a valid signature before any tag moves, and a user without credentials must be
+# able to verify it.
 mapfile -t references < <(cut -d ' ' -f 1 <<<"$lists" | sort -u)
+COSIGN_REPOSITORY="$(release_signature_repository "${references[@]}")" ||
+    die "The manifest lists do not share one namespace; no tag was moved."
+export COSIGN_REPOSITORY
+anonymous="$(mktemp -d "${RUNNER_TEMP:-${TMPDIR:-/tmp}}/release-tag.XXXXXX")"
+trap 'rm -rf "$anonymous"' EXIT
 for reference in "${references[@]}"; do
     "$cosign_bin" verify --certificate-identity-regexp "$identity" --certificate-oidc-issuer "$RELEASE_OIDC_ISSUER" \
         "$reference" >/dev/null || die "${reference} has no valid signature; no tag was moved."
+    # An empty Docker configuration and no token: the registry sees an anonymous client.
+    env -u GITHUB_TOKEN -u GH_TOKEN DOCKER_CONFIG="$anonymous" "$cosign_bin" verify \
+        --certificate-identity-regexp "$identity" --certificate-oidc-issuer "$RELEASE_OIDC_ISSUER" \
+        "$reference" >/dev/null || {
+        message="${reference}: the signature verifies with the credentials of the job but not without any."
+        die "${message} Make the package ${COSIGN_REPOSITORY} public, then run this job again; no tag was moved."
+    }
 done
 
 # Second pass: move the tags.

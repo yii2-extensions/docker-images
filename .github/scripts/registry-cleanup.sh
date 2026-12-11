@@ -1,18 +1,21 @@
 #!/usr/bin/env bash
 # Lists, and when allowed deletes, the container package versions that no live tag reaches and that are older than
 # CLEANUP_MIN_AGE_DAYS, in every image repository the bake file names (bake-targets.sh): one package per flavor, so a
-# new flavor is cleaned without editing the workflow.
+# new flavor is cleaned without editing the workflow, and in the `buildcache` package next to them. The `signatures`
+# package, where the release workflow stores the cosign signatures, is not cleaned: its versions carry referrers
+# fallback tags only and what they sign lives in other packages, so the signatures of removed digests stay there.
 #
 # Usage: .github/scripts/registry-cleanup.sh
 #
 # Kept, whatever their age (the versions a live tag reaches):
 #   - every version that carries a tag other than a referrers fallback tag: rolling, frozen (-vX.Y.Z, kept for ever),
-#     `latest` and the registry build cache (`buildcache-<php>-<arch>` in the apache package);
+#     `latest` and the registry build cache (`<php>-<arch>` in the buildcache package);
 #   - everything such a version references by digest, followed to any depth: the platform image and attestation
 #     manifests of a manifest list, the entries of a nested index;
-#   - the signatures of a kept version: an artifact whose `subject` is kept (cosign v3 bundles as OCI referrers), and the
-#     index under its referrers fallback tag `sha256-<hex>` (or the cosign v2 `sha256-<hex>.sig`, `.att`, `.sbom`), which
-#     registries without the referrers API (GHCR) use, with what that index references.
+#   - the signatures stored next to a kept version (cosign without COSIGN_REPOSITORY): an artifact whose `subject` is
+#     kept (cosign v3 bundles as OCI referrers), and the index under its referrers fallback tag `sha256-<hex>` (or the
+#     cosign v2 `sha256-<hex>.sig`, `.att`, `.sbom`), which registries without the referrers API (GHCR) use, with what
+#     that index references.
 # Kept while young: every version updated within CLEANUP_MIN_AGE_DAYS, with everything it reaches the same way, so an
 # older manifest that a younger list references stays with that list. The age covers a release being re-run: its lists
 # are pushed by digest and tagged only after signing, and its artifacts live one day.
@@ -74,6 +77,9 @@ readonly FALLBACK_TAG='^sha256-([0-9a-f]{64})(\.(sig|att|sbom))?$'
 bake_json="$("$docker_bin" buildx bake --print image)" || die "bake --print image failed."
 mapfile -t repositories < <(jq -r "${BAKE_JQ_REPOSITORY}"'[.target[] | repository] | unique | .[]' <<<"$bake_json")
 [[ ${#repositories[@]} -gt 0 ]] || die "The bake file names no image repository."
+cache_repository="$(bake_cache_repository "${repositories[0]}")" ||
+    die "Cannot derive the build cache repository from '${repositories[0]}'."
+if [[ ! " ${repositories[*]} " == *" ${cache_repository} "* ]]; then repositories+=("$cache_repository"); fi
 
 summary="## Registry cleanup ($([[ "$dry_run" == true ]] && echo 'dry run, nothing deleted' || echo 'deleting'))"$'\n\n'
 summary+="Versions that no live tag reaches and last updated more than ${min_age_days} days ago."$'\n'

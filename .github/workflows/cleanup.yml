@@ -23,12 +23,13 @@ concurrency:
   group: cleanup
   cancel-in-progress: false
 
-# Removes the package versions of every image repository of docker-bake.hcl (one package per flavor) that no live tag
-# reaches and that were last updated more than 14 days ago: the earlier digests of the rolling tags with their platform
-# manifests, attestations and signatures, the per-platform indexes of past runs and superseded build cache manifests.
-# Frozen tags (-vX.Y.Z), every other tag, the build cache tags and everything they reach by digest, signatures
-# included, are kept for ever. The 14 days also cover a release being re-run: its lists are pushed by digest a day or
-# less before its tag job and its artifacts live one day. Rules: .github/scripts/registry-cleanup.sh.
+# Removes the package versions of every image repository of docker-bake.hcl (one package per flavor) and of the
+# `buildcache` package that no live tag reaches and that were last updated more than 14 days ago: the earlier digests
+# of the rolling tags with their platform manifests and attestations, the per-platform indexes of past runs and
+# superseded build cache manifests. Frozen tags (-vX.Y.Z), every other tag, the build cache tags and everything they
+# reach by digest are kept for ever. The `signatures` package is not cleaned. The 14 days also cover a release being
+# re-run: its lists are pushed by digest a day or less before its tag job and its artifacts live one day. Rules:
+# .github/scripts/registry-cleanup.sh.
 jobs:
   plan:
     name: Plan
