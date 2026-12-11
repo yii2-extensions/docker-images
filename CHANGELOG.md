@@ -5,6 +5,8 @@ All notable changes to this project will be documented in this file.
 The format is based on [Conventional Commits](https://www.conventionalcommits.org/en/v1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## v2.8.0 Under development
+
 ## v2.7.0 December 11, 2026
 
 - feat: build and publish PHP `8.6` as a stable version, with the extensions that already support it.
