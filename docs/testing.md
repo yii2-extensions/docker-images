@@ -398,6 +398,7 @@ Every test of this file applies to the `road-runner` flavor only.
 | runs RoadRunner and its workers as www-data by default, and as any --user UID:GID                             | [Users and privileges][]                                               |
 | starts as root with --user root and runs RoadRunner and its workers as www-data                               | [Users and privileges][]                                               |
 | serves with a read-only root filesystem, writing nothing outside the application but /tmp                     | [Users and privileges][]                                               |
+| runs the workers of a public directory whose name starts with a hyphen                                        | [RoadRunner][] (configuration file)                                    |
 | uses the image's configuration without a .rr.yaml, listening where ROADRUNNER_HTTP_ADDRESS says               | [RoadRunner][] (configuration file)                                    |
 | uses the application's .rr.yaml, which reads the image's variables, and logs which file it uses               | [RoadRunner][] (configuration file)                                    |
 | uses an application's .rr.yaml as it is: a hardcoded address stays, and the healthcheck says why it fails     | [RoadRunner][] (configuration file, health check)                      |

@@ -392,7 +392,7 @@ rpc:
 
 server:
   # the entry script runs the worker loop
-  command: "php ${APP_PUBLIC_DIR}/index.php"
+  command: "php ./${APP_PUBLIC_DIR}/index.php"
   relay: pipes
 
 http:

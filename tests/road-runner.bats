@@ -69,7 +69,7 @@ recommended_config() {
         'rpc:' \
         '  listen: "${ROADRUNNER_RPC_ADDRESS}"' \
         'server:' \
-        '  command: "php ${APP_PUBLIC_DIR}/index.php"' \
+        '  command: "php ./${APP_PUBLIC_DIR}/index.php"' \
         '  relay: pipes' \
         "  env:" \
         "    FIXTURE_CONFIG: $1" \
@@ -242,7 +242,7 @@ wait_for_stderr() {
     # From now on a new worker fails at boot; end the running ones, which RoadRunner then tries to replace
     docker exec "$APP" bash -c 'touch /tmp/fixture-worker-fails
         for process in /proc/[0-9]*; do
-            if [[ "$(tr "\0" " " <"${process}/cmdline" 2>/dev/null)" == "php public/index.php"* ]]; then
+            if [[ "$(tr "\0" " " <"${process}/cmdline" 2>/dev/null)" == "php ./public/index.php"* ]]; then
                 kill -KILL "${process#/proc/}"
             fi
         done'
@@ -292,6 +292,15 @@ wait_for_stderr() {
 
 @test "serves with a read-only root filesystem, writing nothing outside the application but /tmp" {
     start_worker_app --read-only --tmpfs /tmp
+
+    assert_json "$(http_get /site/index)" '.fixture == "ok"'
+}
+
+@test "runs the workers of a public directory whose name starts with a hyphen" {
+    prepare_worker_app
+    mv "${APP_DIR}/public" "${APP_DIR}/-public"
+
+    start_app APP_PUBLIC_DIR=-public
 
     assert_json "$(http_get /site/index)" '.fixture == "ok"'
 }
@@ -371,7 +380,19 @@ wait_for_stderr() {
     start_worker_app --env ROADRUNNER_HTTP_ADDRESS --env ROADRUNNER_STATUS_ADDRESS --env ROADRUNNER_RPC_ADDRESS \
         --env ROADRUNNER_GRACE_PERIOD --env ROADRUNNER_LOG_MODE --env HEALTHCHECK_PATH
 
+    # the HTTP server on port 8080, which the test publishes, and each other default by what it leaves behind
     assert_json "$(http_get /site/index)" '.fixture == "ok"'
+    local log
+    log="$(container_stderr)"
+    assert_contains "$log" '${ROADRUNNER_HTTP_ADDRESS} (0.0.0.0:8080)'
+    assert_contains "$log" '${ROADRUNNER_STATUS_ADDRESS} (127.0.0.1:2114)'
+    assert_contains "$log" '${ROADRUNNER_GRACE_PERIOD} (5)'
+    assert_contains "$log" 'asks the status plugin for /health?plugin=http'
+    assert_contains "$log" '"logger":'
+    run docker exec "$APP" bash -c '(exec 3<>/dev/tcp/127.0.0.1/2114) 2>/dev/null && echo open || echo closed'
+    assert_equal open "$output" "Status port 2114"
+    run docker exec "$APP" bash -c '(exec 3<>/dev/tcp/127.0.0.1/6001) 2>/dev/null && echo open || echo closed'
+    assert_equal open "$output" "RPC port 6001"
 }
 
 @test "refuses an invalid address, grace period, log mode or HEALTHCHECK_PATH at startup, and names the remedy" {
