@@ -29,7 +29,7 @@ Read the [flavor](../README.md#flavors), [tag](../README.md#tags) and [variant](
 flavor is its own package with the same tags: `ghcr.io/yii2-extensions/apache`, `ghcr.io/yii2-extensions/fpm` and
 `ghcr.io/yii2-extensions/cli`. PHP 8.3, 8.4 and 8.5 have `prod`, `dev` and `full` variants; PHP 8.6 is an experimental
 local/CI build, excluded from release publication. `latest` currently selects PHP 8.5 `prod`, which skips Composer at
-startup and is not the development default. The `fpm` and `cli` packages exist from the first release after v2.5.0.
+startup and is not the development default. The `fpm` and `cli` packages exist from v2.6.0.
 
 ```bash
 docker buildx imagetools inspect ghcr.io/yii2-extensions/apache:8.5-debian-dev-v2.0.0
@@ -75,9 +75,9 @@ With Compose, add `APACHE_DOCUMENT_ROOT: /var/www/app/public` to the service env
 `web/assets` setup does not prepare every custom document root; ensure the application's own public assets path is
 writable. Advanced templates similarly need the correct `frontend/web` or `backend/web` and their own runtime paths.
 
-Images newer than `v2.5.0` accept `APP_PUBLIC_DIR=public` instead of `APACHE_DOCUMENT_ROOT`: it sets the document root
-and the entrypoint also creates `public/assets` and `public/uploads`. `APP_BASE_DIR` moves the whole application, for
-example to `/app`; see the [application directory](configuration.md#application-directory). See the
+Images from `v2.6.0` accept `APP_PUBLIC_DIR=public` instead of `APACHE_DOCUMENT_ROOT`: it sets the document root and the
+entrypoint also creates `public/assets` and `public/uploads`. `APP_BASE_DIR` moves the whole application, for example to
+`/app`; see the [application directory](configuration.md#application-directory). See the
 [Yii installation guide](https://yii2-framework.github.io/docs/guide/start-installation/) for application creation; keep
 that separate from pulling a runtime image.
 

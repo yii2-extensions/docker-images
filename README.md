@@ -59,7 +59,7 @@ Images are published for `linux/amd64` and `linux/arm64` to one package per flav
 | `<php>-debian-<variant>-v<version>` | `8.5-debian-prod-v2.0.0` | Frozen at release time.                                                                     |
 | `latest`                            | `latest`                 | Rolling: the `prod` variant of the newest stable PHP version (currently 8.5).               |
 
-The `fpm` and `cli` packages start with the first release after v2.5.0; their frozen tags exist from that release on.
+The `fpm` and `cli` packages start with v2.6.0; their frozen tags exist from that release on.
 
 - PHP versions: `8.3`, `8.4`, `8.5`. PHP 8.6 is built in CI from its release candidate as an experimental job and is not
   published until it is stable.
