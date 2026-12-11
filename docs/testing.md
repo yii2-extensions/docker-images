@@ -141,12 +141,11 @@ manifest list holds any image or attestation other than those of the tested dige
 those manifest lists (see [Verify an image](../README.md#verify-an-image)), storing the signatures in the `signatures`
 package, and only then moves the tags to them, so no tag points to an unsigned list. Before any tag moves, the tag job
 verifies every signature again without credentials, as a user does. GHCR creates a package private, so the first release
-that creates the `signatures` package, or the package of a new flavor, fails there with nothing tagged: make the package
-public in its settings, then run the failed `Tag` job again. The registry build cache lives in the `buildcache` package,
-one tag per PHP version and architecture. Neither is an image: they are packages of their own so that the page of each
-image package lists image tags only. bats-core is checked out at a pinned commit; the scripts are
-`.github/scripts/bake-test.sh`, `.github/scripts/bake-merge.sh`, `.github/scripts/release-sign.sh` and
-`.github/scripts/release-tag.sh`.
+that creates the `signatures` package fails there with nothing tagged: make the package public in its settings, then run
+the failed `Tag` job again. The registry build cache lives in the `buildcache` package, one tag per PHP version and
+architecture. Neither is an image: they are packages of their own so that the page of each image package lists image
+tags only. bats-core is checked out at a pinned commit; the scripts are `.github/scripts/bake-test.sh`,
+`.github/scripts/bake-merge.sh`, `.github/scripts/release-sign.sh` and `.github/scripts/release-tag.sh`.
 
 ### What each test checks
 

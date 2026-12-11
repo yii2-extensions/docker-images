@@ -7,8 +7,9 @@
 # Every signature is verified before the first tag moves, in the `signatures` package where release-sign.sh stored it
 # (release-policy.sh; COSIGN_REPOSITORY is set here, whatever the caller exports), first with the credentials of the
 # job and then without any, as a user verifies: GHCR creates a package private, so the first release that creates the
-# `signatures` package, or the package of a new flavor, stops here until a maintainer makes it public and runs this job
-# again. Without that check the tags would move to lists that nobody outside can verify, or pull.
+# `signatures` package stops here until a maintainer makes it public and runs this job again. Without that check the
+# tags would move to lists that nobody outside can verify. The check covers the signature package only: for a digest,
+# cosign does not read the image package, which a maintainer makes public when a flavor is first published.
 #
 # A tag is set with `imagetools create` from the list's digest, which copies the list unchanged: the planned list must
 # have that same digest before it is pushed, and every tag must point to it after. Running it again (a re-run) sets the
@@ -53,8 +54,7 @@ for reference in "${references[@]}"; do
         --certificate-identity-regexp "$identity" --certificate-oidc-issuer "$RELEASE_OIDC_ISSUER" \
         "$reference" >/dev/null || {
         message="${reference}: the signature verifies with the credentials of the job but not without any."
-        message+=" Make the packages ${COSIGN_REPOSITORY} and ${reference%@*} public, then run this job again;"
-        die "${message} no tag was moved."
+        die "${message} Make the package ${COSIGN_REPOSITORY} public, then run this job again; no tag was moved."
     }
 done
 
