@@ -142,8 +142,7 @@ those manifest lists (see [Verify an image](../README.md#verify-an-image)), stor
 package, and only then moves the tags to them, so no tag points to an unsigned list. The registry build cache lives in
 the `buildcache` package, one tag per PHP version and architecture. Neither is an image: they are packages of their own
 so that the page of each image package lists image tags only. bats-core is checked out at a pinned commit; the scripts
-are
-`.github/scripts/bake-test.sh`, `.github/scripts/bake-merge.sh`, `.github/scripts/release-sign.sh` and
+are `.github/scripts/bake-test.sh`, `.github/scripts/bake-merge.sh`, `.github/scripts/release-sign.sh` and
 `.github/scripts/release-tag.sh`.
 
 ### What each test checks
@@ -444,9 +443,8 @@ to delete a version of a public package downloaded more than 5,000 times; the ru
 Before switching it on, read the summaries of a few weekly runs: no package may be left untouched or not found, the
 count of versions reached by a live tag must grow with the tags (never zero), no listed version may carry a tag other
 than `sha256-<hex>`, the build cache tags must not be listed, the `signatures` package must not appear, and a listed
-list digest, checked with
-`docker buildx imagetools inspect`, must be one that no tag points to any more. Note how long the `Plan` job took: the
-first run reads every manifest of every package.
+list digest, checked with `docker buildx imagetools inspect`, must be one that no tag points to any more. Note how long
+the `Plan` job took: the first run reads every manifest of every package.
 
 ## Run an isolated image check
 
