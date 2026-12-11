@@ -1,0 +1,48 @@
+#==============================================================================
+# RoadRunner configuration of the road-runner flavor, used when the application
+# has no .rr.yaml of its own (and ROADRUNNER_CONFIG names no other file)
+#
+# RoadRunner runs in APP_BASE_DIR, so relative paths start there. Every value
+# the image depends on comes from an environment variable that the entrypoint
+# always sets (RoadRunner expands ${VAR} in this file): ROADRUNNER_HTTP_ADDRESS,
+# ROADRUNNER_STATUS_ADDRESS (the health check asks the status plugin there),
+# ROADRUNNER_RPC_ADDRESS, ROADRUNNER_GRACE_PERIOD, ROADRUNNER_LOG_MODE and
+# APP_PUBLIC_DIR. An application's own .rr.yaml should read the same variables
+# (docs/configuration.md, RoadRunner).
+#==============================================================================
+
+version: "3"
+
+# RPC for the workers (RoadRunner passes its address to them as RR_RPC) and for rr reset and rr workers
+rpc:
+  listen: "${ROADRUNNER_RPC_ADDRESS}"
+
+# The workers: the application's entry script, which runs the RoadRunner worker loop. The leading ./ keeps a public
+# directory whose name starts with a hyphen from being read as an option of php.
+server:
+  command: "php ./${APP_PUBLIC_DIR}/index.php"
+  relay: pipes
+
+http:
+  address: "${ROADRUNNER_HTTP_ADDRESS}"
+  # One log line per request, as the other flavors log their requests
+  access_logs: true
+  # Left to right: files of the public directory first, then compression of what the workers answer
+  middleware: [static, gzip]
+  static:
+    dir: "${APP_PUBLIC_DIR}"
+    # Never served as files: PHP scripts and Apache configuration go to the workers instead
+    forbid: [".php", ".htaccess"]
+
+# Health of the workers, asked by the image's health check (GET /health?plugin=http)
+status:
+  address: "${ROADRUNNER_STATUS_ADDRESS}"
+
+# Seconds the plugins get to stop; RoadRunner still lets a request in flight finish after that, then exits with 1
+endure:
+  grace_period: "${ROADRUNNER_GRACE_PERIOD}s"
+
+# On standard error: JSON lines in the production mode, the default of ROADRUNNER_LOG_MODE
+logs:
+  mode: "${ROADRUNNER_LOG_MODE}"
+  level: info

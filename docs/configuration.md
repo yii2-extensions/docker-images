@@ -3,16 +3,17 @@
 Every setting is an environment variable read when the container starts. The default is the value set by the image or,
 when the image does not set the variable, the value the entrypoint falls back to.
 
-The three flavors share the entrypoint and read the variables that concern them:
+The four flavors share the entrypoint and read the variables that concern them:
 
-| Sections                                                                                 | `apache` | `fpm` | `cli` |
-| ---------------------------------------------------------------------------------------- | -------- | ----- | ----- |
-| Application directory, Entrypoint, Service wait, Composer, Yii migrations, Startup hooks | yes      | yes   | yes   |
-| Apache and HTTPS, MPM event, Health endpoints                                            | yes      |       |       |
-| PHP-FPM health check                                                                     |          | yes   |       |
-| PHP-FPM status, PHP, PHP-FPM pool                                                        | yes      | yes   |       |
-| Stopping                                                                                 | yes      | yes   | yes   |
-| Xdebug (`dev` and `full`)                                                                | yes      | yes   | yes   |
+| Sections                                                                                 | `apache` | `fpm` | `cli` | `road-runner` |
+| ---------------------------------------------------------------------------------------- | -------- | ----- | ----- | ------------- |
+| Application directory, Entrypoint, Service wait, Composer, Yii migrations, Startup hooks | yes      | yes   | yes   | yes           |
+| Apache and HTTPS, MPM event, Health endpoints                                            | yes      |       |       |               |
+| PHP-FPM health check                                                                     |          | yes   |       |               |
+| RoadRunner                                                                               |          |       |       | yes           |
+| PHP-FPM status, PHP, PHP-FPM pool                                                        | yes      | yes   |       |               |
+| Stopping                                                                                 | yes      | yes   | yes   | yes           |
+| Xdebug (`dev` and `full`)                                                                | yes      | yes   | yes   | yes           |
 
 ## Startup sequence
 
@@ -20,15 +21,15 @@ The entrypoint runs these steps in order and then starts the command.
 
 1. Prints a banner with the flavor, variant, PHP version, user, `YII_ENV` and `YII_DEBUG`.
 2. Checks the [application directory](#application-directory), creates the runtime state in `/run/yii2` (`apache`,
-   `fpm`) and the application directories, configures Apache (`apache`) or checks the PHP-FPM settings (`fpm`), fixes
-   permissions (root).
+   `fpm`) and the application directories, configures Apache (`apache`), checks the PHP-FPM settings (`fpm`) or the
+   RoadRunner settings and chooses the RoadRunner configuration file (`road-runner`), fixes permissions (root).
 3. Waits for the configured services, when enabled.
 4. Runs `composer install`, unless skipped.
 5. Runs the Yii migrations, when enabled.
 6. Runs the [startup hooks](#startup-hooks) of a derived image, when it adds any.
-7. Starts the image's own process, `supervisord` with Apache and PHP-FPM (`apache`) or PHP-FPM (`fpm`), or, when a
-   command is given, runs that command instead. The `cli` flavor always has a command, `php -a` by default, and runs it
-   under `tini` (see [Stopping](#stopping)).
+7. Starts the image's own process, `supervisord` with Apache and PHP-FPM (`apache`), PHP-FPM (`fpm`) or RoadRunner under
+   `tini` (`road-runner`), or, when a command is given, runs that command instead (under `tini` in `road-runner`). The
+   `cli` flavor always has a command, `php -a` by default, and runs it under `tini` (see [Stopping](#stopping)).
 
 Step 2 creates `runtime` under `APP_BASE_DIR` and `assets` and `uploads` under its `APP_PUBLIC_DIR` (`runtime`,
 `web/assets` and `web/uploads` under `/var/www/app` with the defaults) and writes the Apache ports and defines for
@@ -41,9 +42,9 @@ configuration files.
 ## Users and privileges
 
 The stack runs as the container user: `www-data` by default, any UID:GID with `--user` (no passwd entry needed), or root
-with `--user root`, where Apache and PHP-FPM drop their workers to `www-data` and a `cli` command runs as root.
-`supervisord` cannot assign programs to another user unless it is root, so custom programs in `/etc/supervisor/conf.d`
-of the `apache` flavor only keep `user=` lines in root mode.
+with `--user root`, where Apache and PHP-FPM drop their workers to `www-data`, RoadRunner and its workers run as
+`www-data`, and a `cli` command runs as root. `supervisord` cannot assign programs to another user unless it is root, so
+custom programs in `/etc/supervisor/conf.d` of the `apache` flavor only keep `user=` lines in root mode.
 
 | Path                   | Content                                                                        | Flavors         |
 | ---------------------- | ------------------------------------------------------------------------------ | --------------- |
@@ -55,14 +56,15 @@ of the `apache` flavor only keep `user=` lines in root mode.
 | `/run/yii2/tmp`        | PHP upload and temporary files                                                 | `apache`, `fpm` |
 
 The entrypoint creates the directories of its flavor at every start for the running user; in root mode they belong to
-root, except `sessions` and `tmp`, which belong to `www-data`. The `cli` flavor keeps no state there: the command line
-uses `/tmp`. `/etc/apache2/envvars` sources `runtime.env` only when the calling user owns it, so run `docker exec` as
-the container user (the default) to get the same Apache configuration. In root mode nothing that root sources, executes
-or loads as configuration is writable by `www-data`; in the non-root modes no process can become root.
+root, except `sessions` and `tmp`, which belong to `www-data`. The `cli` and `road-runner` flavors keep no state there:
+the command line uses `/tmp`, and RoadRunner talks to its workers through pipes. `/etc/apache2/envvars` sources
+`runtime.env` only when the calling user owns it, so run `docker exec` as the container user (the default) to get the
+same Apache configuration. In root mode nothing that root sources, executes or loads as configuration is writable by
+`www-data`; in the non-root modes no process can become root.
 
 A read-only root filesystem works with tmpfs mounts for the runtime state and the temporary directory, plus writable
-application directories when the application is part of the image (`/app/runtime` and `/app/public/assets` in the `fpm`
-and `cli` flavors):
+application directories when the application is part of the image (`/app/runtime` and `/app/public/assets` in the other
+flavors):
 
 ```bash
 docker run -d --read-only --tmpfs /run/yii2:mode=1777 --tmpfs /tmp:mode=1777 \
@@ -74,20 +76,23 @@ Ports 80 and 443 of the `apache` flavor can be bound by a non-root user under `d
 `net.ipv4.ip_unprivileged_port_start=0`). Kubernetes and `--network host` usually keep the 1024 limit: set
 `APACHE_HTTP_PORT=8080` and `APACHE_HTTPS_PORT=8443` and map or expose those ports. The entrypoint stops with this
 remedy when a configured port is privileged for the running user. PHP-FPM of the `fpm` flavor listens on port 9000 on
-every address of the container, for the web server on the same network; never publish that port.
+every address of the container, for the web server on the same network; never publish that port. RoadRunner of the
+`road-runner` flavor serves HTTP on `ROADRUNNER_HTTP_ADDRESS` (port 8080 on every address by default) and its status
+plugin on loopback port 2114.
 
 ## Application directory
 
-| Variable         | Default                                          | Description                                                                                  |
-| ---------------- | ------------------------------------------------ | -------------------------------------------------------------------------------------------- |
-| `APP_BASE_DIR`   | `/var/www/app` (`apache`), `/app` (`fpm`, `cli`) | Absolute path of the application; the startup directories, Composer and migrations use it.   |
-| `APP_PUBLIC_DIR` | `web` (`apache`), `public` (`fpm`, `cli`)        | Public directory relative to `APP_BASE_DIR`: the document root, with `assets` and `uploads`. |
+| Variable         | Default                                           | Description                                                                                  |
+| ---------------- | ------------------------------------------------- | -------------------------------------------------------------------------------------------- |
+| `APP_BASE_DIR`   | `/var/www/app` (`apache`), `/app` (other flavors) | Absolute path of the application; the startup directories, Composer and migrations use it.   |
+| `APP_PUBLIC_DIR` | `web` (`apache`), `public` (other flavors)        | Public directory relative to `APP_BASE_DIR`: the document root, with `assets` and `uploads`. |
 
-The `fpm` and `cli` flavors default to `/app` and `public/`, as the Yii 22.0 basic template and the runtime layers of
-the starter have it, with `WORKDIR /app`; the web server in front of `fpm` serves `APP_PUBLIC_DIR` and must see the
-application at the same path. In the `apache` flavor the defaults are the paths of the earlier releases: a container
-that sets neither variable behaves as before. To mount the application at `/app` with a `public/` directory in the
-`apache` flavor, on an unprivileged HTTP port without HTTPS:
+The `fpm`, `cli` and `road-runner` flavors default to `/app` and `public/`, as the Yii 22.0 basic template and the
+runtime layers of the starter have it, with `WORKDIR /app`; the web server in front of `fpm` serves `APP_PUBLIC_DIR` and
+must see the application at the same path, and the RoadRunner configuration of the image serves it and runs its
+`index.php`. In the `apache` flavor the defaults are the paths of the earlier releases: a container that sets neither
+variable behaves as before. To mount the application at `/app` with a `public/` directory in the `apache` flavor, on an
+unprivileged HTTP port without HTTPS:
 
 ```bash
 docker run -d --name app --user "$(id -u):$(id -g)" -p 127.0.0.1:8080:8080 \
@@ -158,7 +163,8 @@ when `YII_ENV=prod` or `BUILD_TYPE=prod`.
 
 The `cli` flavor skips it by default in every variant: its command is your own, often Composer itself or a CI step that
 installs with its own flags, and a worker that starts beside a web service must not install into the same `vendor/` at
-the same time. Set `SKIP_COMPOSER_INSTALL=false` to install before the command.
+the same time. Set `SKIP_COMPOSER_INSTALL=false` to install before the command. The `road-runner` flavor follows the
+`apache` and `fpm` flavors: it installs in `dev` and `full` and skips in `prod`.
 
 | Variable                 | Default                                        | Description                                                                                                  |
 | ------------------------ | ---------------------------------------------- | ------------------------------------------------------------------------------------------------------------ |
@@ -209,10 +215,10 @@ php "${APP_BASE_DIR}/yii" cache/flush-all --interactive=0
   are followed: `/etc/entrypoint.d` may link to another directory and a hook to its file. Each name is resolved once,
   and the file it resolves to is what is checked and run, so a link changed afterwards cannot redirect it.
 - **When.** After the image's own startup steps (application directories, Apache configuration, service wait, Composer,
-  migrations) and before `supervisord`, PHP-FPM or the command starts. Hooks also run for a one-off command such as
-  `docker run IMAGE php -v` or `./yii migrate`, as those steps do; the command is passed to each hook as its arguments
-  (none when the stack of the `apache` or `fpm` flavor starts), so a hook can skip work for one-off commands. In the
-  `cli` flavor there is always a command, `php -a` when none is given.
+  migrations) and before `supervisord`, PHP-FPM, RoadRunner or the command starts. Hooks also run for a one-off command
+  such as `docker run IMAGE php -v` or `./yii migrate`, as those steps do; the command is passed to each hook as its
+  arguments (none when the stack of the `apache`, `fpm` or `road-runner` flavor starts), so a hook can skip work for
+  one-off commands. In the `cli` flavor there is always a command, `php -a` when none is given.
 - **How.** Each hook is executed, not sourced: `bash <hook> [command...]` in its own process, with the exported
   container environment (including `APP_BASE_DIR` and `APP_PUBLIC_DIR`) and the container's working directory. It cannot
   change the entrypoint or set variables for Apache and PHP-FPM; use `ENV` in the derived image or the container
@@ -343,6 +349,104 @@ depends on it (the length bound keeps the health check's FastCGI request, which 
 one record), and restores the default when the variable is removed from the container environment. The `cli` flavor has
 no `HEALTHCHECK`: a command has nothing to probe.
 
+## RoadRunner
+
+The `road-runner` flavor runs [RoadRunner](https://roadrunner.dev/) (`rr serve`, release `3.4.0`, set by
+`ROADRUNNER_VERSION` in `docker-bake.hcl` and named by the label `io.github.yii2-extensions.roadrunner.version`) in
+`APP_BASE_DIR`, under `tini`. It answers HTTP itself and passes requests to PHP worker processes: PHP command line
+processes that run the application's worker loop and serve request after request. The application provides that loop,
+usually in its entry script, with the Composer packages `roadrunner/http` and a PSR-7 implementation such as
+`nyholm/psr7`; they require the `sockets` extension, which this flavor loads in every variant (the other flavors do
+not).
+
+| Variable                    | Default                | Description                                                                                                      |
+| --------------------------- | ---------------------- | ---------------------------------------------------------------------------------------------------------------- |
+| `ROADRUNNER_HTTP_ADDRESS`   | `0.0.0.0:8080`         | Address of the HTTP server (`http.address`).                                                                     |
+| `ROADRUNNER_STATUS_ADDRESS` | `127.0.0.1:2114`       | Address of the status plugin (`status.address`), which the health check asks.                                    |
+| `ROADRUNNER_RPC_ADDRESS`    | `tcp://127.0.0.1:6001` | Address of the RPC server (`rpc.listen`), which the workers, `rr reset` and `rr workers` use: `tcp://host:port`. |
+| `ROADRUNNER_GRACE_PERIOD`   | `5`                    | Seconds RoadRunner's plugins get to stop (`endure.grace_period`); see [Stopping](#road-runner).                  |
+| `ROADRUNNER_LOG_MODE`       | `production`           | Mode of RoadRunner's log (`logs.mode`): `production` (JSON lines), `development` (text), `raw`, `off` or `none`. |
+| `ROADRUNNER_CONFIG`         | unset                  | Configuration file to use instead of `.rr.yaml` in `APP_BASE_DIR`; absolute, or relative to `APP_BASE_DIR`.      |
+| `HEALTHCHECK_PATH`          | `/health?plugin=http`  | What the health check asks the status plugin for: an absolute path with an optional query.                       |
+
+**Configuration file.** RoadRunner reads the file `ROADRUNNER_CONFIG` names, otherwise the application's `.rr.yaml` in
+`APP_BASE_DIR`, otherwise the image's `/etc/rr.yaml`, and uses it as it is: the image passes nothing on the command line
+but the file and the working directory (`APP_BASE_DIR`, where the relative paths of the file start). The image and the
+file agree through the variables above and `APP_PUBLIC_DIR`, which RoadRunner expands in the file (`${VAR}`) and the
+entrypoint always sets, restoring the default of one that is empty or removed from the container environment. The
+image's file reads all of them; an application's own file should too. A file that sets its own values keeps them: the
+server listens where the file says, and the container is unhealthy unless the file enables the status plugin on
+`ROADRUNNER_STATUS_ADDRESS`. At every start the entrypoint logs which file it uses and the values of the variables it
+expects the file to read, then a warning with the remedy that names those the file does not mention. A missing
+`ROADRUNNER_CONFIG` file stops the container with a remedy, and so do an address that is not `host:port`, `[IPv6]:port`
+or `:port`, the same address for HTTP and the status plugin, a grace period that is not a positive number of seconds,
+and a `HEALTHCHECK_PATH` with other characters than letters, digits and `/ _ . ~ -` (in its query also `= & , %`).
+
+A complete `.rr.yaml` for an application, which RoadRunner can also read outside the image when the variables are set:
+
+```yaml
+version: "3"
+
+rpc:
+  listen: "${ROADRUNNER_RPC_ADDRESS}"
+
+server:
+  # the entry script runs the worker loop
+  command: "php ./${APP_PUBLIC_DIR}/index.php"
+  relay: pipes
+
+http:
+  address: "${ROADRUNNER_HTTP_ADDRESS}"
+  access_logs: true
+  middleware: [static, gzip]
+  static:
+    dir: "${APP_PUBLIC_DIR}"
+    forbid: [".php", ".htaccess"]
+  pool:
+    num_workers: 4
+    supervisor:
+      max_worker_memory: 128
+
+status:
+  address: "${ROADRUNNER_STATUS_ADDRESS}"
+
+endure:
+  grace_period: "${ROADRUNNER_GRACE_PERIOD}s"
+
+logs:
+  mode: "${ROADRUNNER_LOG_MODE}"
+  level: info
+```
+
+The image's `/etc/rr.yaml` is the same without `pool`, so RoadRunner starts one worker per CPU it sees. Write each value
+as one plain `${VAR}`, as above. RoadRunner 3.4.0 also accepts `${VAR:-default}`, for a file that must work where the
+variables are not set, but a string that combines `${A}` with `${B:-default}` expands to an empty string.
+
+**Workers.** A worker's standard output is its protocol with RoadRunner: anything else PHP prints there, such as a
+warning raised before the worker loop starts, ends the worker and, while RoadRunner starts, RoadRunner itself
+(`validation failed on the message sent to STDOUT`). The image therefore adds `zz-road-runner.ini` after the variant's
+settings, with `display_errors = stderr`, in every variant: PHP errors reach RoadRunner's log, which writes what a
+worker prints on standard error as `INFO` lines of the `server` logger. OPcache runs in the workers too
+(`opcache.enable_cli` is on in every variant). A worker that exits while RoadRunner starts makes RoadRunner, and the
+container, exit with status 1; a worker that fails later is replaced, and while none can start the health check fails.
+The workers keep the application in memory between requests, so code changes need a restart of the container.
+
+**Health check.** The `healthcheck` command, which the Docker `HEALTHCHECK` runs with the timing of the other flavors,
+asks the status plugin on `ROADRUNNER_STATUS_ADDRESS` (a wildcard host on loopback) for `HEALTHCHECK_PATH`, by default
+`/health?plugin=http`, and fails unless it answers 200 within three seconds: by default, at least one HTTP worker is
+ready. Its output says why it failed: no answer, because RoadRunner is not running or still starting or the
+configuration file does not set `status.address` to `${ROADRUNNER_STATUS_ADDRESS}`, or the status and body of the answer
+(503 when no worker is ready, 404 for a path the plugin does not serve). `/ready?plugin=http` is stricter: it answers
+503 whenever every worker is busy, so a loaded server turns unhealthy; that is why it is not the default. Name a plugin:
+`/health` alone answers 200 without checking any. `HEALTHCHECK_PATH` is the variable that moves the public health
+endpoint of the `apache` flavor; here it is what the health check asks, and it may carry a query. An empty or removed
+value takes the default. Like the PHP-FPM health check, it is a PHP script run without `php.ini` that needs no extra
+package.
+
+**Logs.** RoadRunner writes its log, one log line per request with `access_logs: true` and the workers' standard error
+included, to standard error, as JSON lines by default (`ROADRUNNER_LOG_MODE=production`) or as text with
+`ROADRUNNER_LOG_MODE=development`, and one start line to standard output.
+
 ## Stopping
 
 `docker stop`, `docker compose stop` and `docker compose down` send the image's `STOPSIGNAL` to the container's main
@@ -407,6 +511,22 @@ finishes its current job and exits with its own status. Run as the main process 
 handler would ignore `SIGTERM` until the runtime kills it at the end of its grace period. Give a worker whose jobs may
 last longer than the grace period a longer one (`docker stop --time`, Compose `stop_grace_period`).
 
+### `road-runner`
+
+The stop signal is `SIGTERM`. RoadRunner runs as a child of `tini`, the container's main process, which passes the
+signal on to it and reaps the processes its workers leave behind (RoadRunner itself handles `SIGTERM` but does not reap
+orphaned processes). RoadRunner stops accepting connections, lets the requests in flight finish, stops its workers and
+exits with status 0, in every user mode: without requests in flight a stop takes about one second, with a three-second
+request in flight about one second more than the request.
+
+RoadRunner does not end a running request when its grace period, `ROADRUNNER_GRACE_PERIOD` seconds (default `5`), is up:
+the request still gets its whole answer, RoadRunner logs `context deadline exceeded` and exits with status 1. A request
+that outlasts the grace period of the runtime is killed with the container (status 137). The grace period bounds the
+stop of RoadRunner's other plugins. To give requests more time, give the runtime a longer grace period
+(`docker stop --time`, Compose `stop_grace_period`), and raise `ROADRUNNER_GRACE_PERIOD` with it, keeping it a few
+seconds shorter, so that RoadRunner exits with 0 when the requests end in time. A command given to `docker run` runs
+under `tini` instead of RoadRunner and receives `SIGTERM` itself.
+
 ## PHP-FPM status
 
 | Variable              | Default       | Description                                                                                                                                                          |
@@ -459,7 +579,8 @@ Change the two paths of the `location` when you change `PHP_FPM_STATUS_PATH` or 
 ## PHP
 
 These values are applied to web requests through the PHP-FPM pool, in the `apache` and `fpm` flavors. The CLI, and so
-the `cli` flavor, uses the variant `php.ini` settings; the `cli` image does not set these variables.
+the `cli` and `road-runner` flavors, uses the variant `php.ini` settings (the `road-runner` image adds
+`display_errors = stderr`, see [RoadRunner](#roadrunner)); those images do not set these variables.
 `PHP_DISABLE_FUNCTIONS` is passed to the PHP-FPM master on its command line instead, so it also applies to any pool you
 add. A pool can disable more functions with `php_admin_value[disable_functions]` but cannot re-enable the ones in the
 variable; change the variable instead (empty disables nothing). On PHP 8.6, whose images are thread-safe, a pool's

@@ -1,8 +1,8 @@
 # Use the images with an application
 
 The commands below assume the [quick start](../README.md#quick-start) container named `app` of the `apache` flavor and
-an application mounted at `/var/www/app`, unless a section names another flavor. The `fpm` and `cli` flavors mount the
-application at `/app`. Use your actual container name for another environment.
+an application mounted at `/var/www/app`, unless a section names another flavor. The `fpm`, `cli` and `road-runner`
+flavors mount the application at `/app`. Use your actual container name for another environment.
 
 ## Composer and console commands
 
@@ -63,6 +63,26 @@ docker compose logs app
 
 `healthcheck` asks PHP-FPM for its ping page, as the Docker health check does. PHP-FPM writes its request log, without
 the health check's requests, to standard error, as the official image does; the web server keeps its own access log.
+
+## RoadRunner
+
+The `road-runner` flavor answers HTTP on port 8080 itself; its workers keep the application in memory, so restart the
+service after a code change. Check which configuration file RoadRunner reads and whether a worker is ready:
+
+```bash
+docker compose logs app | grep 'RoadRunner configuration'
+docker compose exec app healthcheck
+docker compose exec app rr --version
+docker compose restart app
+```
+
+The first line names the file (the application's `.rr.yaml`, the file of `ROADRUNNER_CONFIG` or the image's
+`/etc/rr.yaml`) and the variables it is expected to read; a warning follows when the file does not read them.
+`healthcheck` asks RoadRunner's status plugin for `HEALTHCHECK_PATH` (default `/health?plugin=http`) and prints why it
+fails: no answer on `ROADRUNNER_STATUS_ADDRESS` (the configuration file must set `status.address` to it) or no ready
+worker. RoadRunner logs JSON lines to standard error, a line per request and what the workers print on standard error
+among them, PHP errors included; a worker must print nothing else on standard output. See
+[RoadRunner](configuration.md#roadrunner) for the variables and a complete `.rr.yaml`.
 
 ## Mounts and persistence
 

@@ -2,9 +2,10 @@
 #==============================================================================
 # Yii2 Docker - Debian Trixie + PHP for Yii2 applications, one target per flavor
 #
-#   apache  Apache with HTTP/2 in front of PHP-FPM, both under supervisord
-#   fpm     PHP-FPM alone, FastCGI on port 9000, behind a web server in another container
-#   cli     PHP command line: console commands, queue workers, CI
+#   apache       Apache with HTTP/2 in front of PHP-FPM, both under supervisord
+#   fpm          PHP-FPM alone, FastCGI on port 9000, behind a web server in another container
+#   cli          PHP command line: console commands, queue workers, CI
+#   road-runner  RoadRunner serving HTTP on port 8080 through PHP worker processes
 #
 # Variants: full (testing), dev (development), prod (production), selected with BUILD_TYPE.
 # docker-bake.hcl builds one target per flavor, PHP version and variant.
@@ -12,15 +13,17 @@
 # Build flow:
 #   ext-base -> ext-prod -> ext-dev -> ext-full   PHP, packages and extensions of each variant, shared by every flavor
 #   php-rootfs                                    fpm and cli root filesystem: toolchain purged, result verified
+#   road-runner-rootfs                            the same plus the sockets extension, for the road-runner flavor
 #   apache-packages                               Apache and supervisord on top of the extensions
 #   apache-json                                   native JSON log module, compiled against that Apache
 #   apache-rootfs                                 apache root filesystem: toolchain and Apache SDK purged, verified
 #   php-env -> fpm-env                            environment and labels shared by the flavors (metadata, no layer)
-#   apache, fpm, cli                              the root filesystem as one layer, then small configuration layers
+#   apache, fpm, cli, road-runner                 the root filesystem as one layer, then small configuration layers
 #   final                                         default target of a plain docker build: the apache image
 #
 # The fpm and cli images copy the same root filesystem stage, so when they are built together their first layer is
-# the same blob, which a host running both stores and pulls once.
+# the same blob, which a host running both stores and pulls once. The road-runner image has its own, because it adds
+# the sockets extension.
 #==============================================================================
 
 ARG BUILD_TYPE=dev
@@ -34,12 +37,19 @@ ARG PHP_EXTENSIONS_PROD="@composer apcu bcmath gd imagick intl opcache pcntl pdo
 ARG PHP_EXTENSIONS_DEV="memcached mongodb soap xdebug yaml"
 ARG PHP_EXTENSIONS_FULL="oci8 pdo_oci pdo_sqlsrv sqlsrv tidy"
 
+# RoadRunner release of the road-runner flavor; docker-bake.hcl passes its ROADRUNNER_VERSION, keep both the same.
+# Dependabot does not track an image reference built from an argument.
+ARG ROADRUNNER_VERSION=3.4.0
+
 #------------------------------------------------------------------------------
 # Build Tools
 #------------------------------------------------------------------------------
 FROM mlocati/php-extension-installer:2.13.4 AS installer
 
 FROM node:24-trixie-slim AS node
+
+# RoadRunner, a static binary (MIT license) copied into the road-runner flavor
+FROM ghcr.io/roadrunner-server/roadrunner:${ROADRUNNER_VERSION} AS roadrunner
 
 #------------------------------------------------------------------------------
 # Base: the upstream PHP-FPM image, which also holds the PHP command line, with the packages every flavor needs
@@ -138,6 +148,38 @@ RUN --mount=type=bind,source=src/script/rootfs.sh,target=/mnt/rootfs \
 # /run/yii2 holds the runtime state; the entrypoint creates its content at every start for the running user, so it is
 # world-writable with the sticky bit (like /tmp) instead of belonging to one user. /etc/entrypoint.d belongs to root
 # and ships empty for the startup hooks of derived images; /app is the default APP_BASE_DIR.
+RUN install -d -o www-data -g www-data /var/www/.composer /var/www/.composer/cache /var/www/.npm /app \
+    && install -d -m 1777 /run/yii2 \
+    && install -d -m 0755 /etc/entrypoint.d
+
+#==============================================================================
+# Root filesystem of the road-runner flavor: the steps of php-rootfs, with the sockets extension built first
+#==============================================================================
+FROM ext-${BUILD_TYPE} AS road-runner-rootfs
+
+ARG BUILD_TYPE
+ARG DEBIAN_FRONTEND=noninteractive
+
+# Layer 07: sockets, which the Composer packages of a RoadRunner worker require (roadrunner/goridge and
+# roadrunner/worker); built here only, so the other flavors do not load it
+RUN install-php-extensions sockets
+
+# Layer 08: tini, the init process RoadRunner and the commands run under (signals, orphaned processes)
+RUN apt-get update && apt-get install -y --no-install-recommends tini \
+    && apt-get clean \
+    && rm -rf /var/lib/apt/lists/*
+
+# Layer 09: Remove the compiler toolchain and PHP sources, and record the upstream PHP source
+RUN --mount=type=bind,source=src/script/rootfs.sh,target=/mnt/rootfs \
+    --mount=type=bind,source=src/script/install-extensions.sh,target=/mnt/install-extensions \
+    bash /mnt/rootfs purge
+
+# Layer 10: Integrity gate, fails the build when the purge broke a binary, an extension or PHP itself
+RUN --mount=type=bind,source=src/script/rootfs.sh,target=/mnt/rootfs \
+    --mount=type=bind,source=src/script/install-extensions.sh,target=/mnt/install-extensions \
+    bash /mnt/rootfs verify
+
+# Layer 11: Directories, as in php-rootfs
 RUN install -d -o www-data -g www-data /var/www/.composer /var/www/.composer/cache /var/www/.npm /app \
     && install -d -m 1777 /run/yii2 \
     && install -d -m 0755 /etc/entrypoint.d
@@ -474,6 +516,73 @@ ENTRYPOINT ["entrypoint"]
 
 # The interactive PHP shell with docker run -it; without a terminal it reads nothing and exits
 CMD ["php", "-a"]
+
+#==============================================================================
+# road-runner: RoadRunner serving HTTP on port 8080 through PHP worker processes
+#==============================================================================
+FROM php-env AS road-runner
+
+ARG BUILD_TYPE
+ARG PHP_VERSION
+ARG ROADRUNNER_VERSION
+
+# Layer 01: Root filesystem as one layer, the fpm and cli root filesystem plus the sockets extension
+# hadolint ignore=DL3067
+COPY --from=road-runner-rootfs / /
+
+# Layer 02: RoadRunner, its own layer so that a RoadRunner update leaves the root filesystem layer as it is
+COPY --from=roadrunner /usr/bin/rr /usr/local/bin/rr
+
+# Application directory and its public directory, relative to it; the addresses of RoadRunner's HTTP server, of its
+# status plugin (the health check asks the latter) and of its RPC server, the seconds RoadRunner's plugins get to stop
+# and the mode of its log. The RoadRunner configuration file reads them (${VAR}): the image's /etc/rr.yaml does, an
+# application's own .rr.yaml should.
+ENV APP_BASE_DIR=/app \
+    APP_PUBLIC_DIR=public \
+    ROADRUNNER_HTTP_ADDRESS=0.0.0.0:8080 \
+    ROADRUNNER_STATUS_ADDRESS=127.0.0.1:2114 \
+    ROADRUNNER_RPC_ADDRESS=tcp://127.0.0.1:6001 \
+    ROADRUNNER_GRACE_PERIOD=5 \
+    ROADRUNNER_LOG_MODE=production
+
+# Layer 03: PHP configuration (the variant's, then the flavor's: PHP errors go to standard error, because standard
+# output of a worker is its protocol with RoadRunner) and the RoadRunner configuration of an application without one
+COPY src/etc/php/${BUILD_TYPE}.ini /usr/local/etc/php/conf.d/99-app.ini
+COPY src/flavor/road-runner/php/zz-road-runner.ini /usr/local/etc/php/conf.d/zz-road-runner.ini
+COPY src/flavor/road-runner/rr.yaml /etc/rr.yaml
+
+# Layer 04: Entrypoint with its library, healthcheck command and extension installer
+COPY src/script/common/ src/flavor/road-runner/common/ /usr/local/lib/yii2-docker/common/
+COPY --chmod=0755 src/script/entrypoint.sh /usr/local/bin/entrypoint
+COPY --chmod=0755 src/flavor/road-runner/healthcheck.php /usr/local/bin/healthcheck
+COPY --chmod=0755 src/script/install-extensions.sh /usr/local/bin/install-extensions
+
+LABEL io.github.yii2-extensions.flavor="road-runner" \
+    io.github.yii2-extensions.roadrunner.version="${ROADRUNNER_VERSION}" \
+    org.opencontainers.image.description="Debian Trixie + PHP ${PHP_VERSION} CLI + RoadRunner ${ROADRUNNER_VERSION} for Yii2 applications. Build type: ${BUILD_TYPE}" \
+    org.opencontainers.image.title="Yii2 RoadRunner Docker Image"
+
+# Default of APP_BASE_DIR
+WORKDIR /app
+
+# RoadRunner and its workers run as www-data; --user <uid>:<gid> runs them as any user, --user root makes root
+# initialize the container and run RoadRunner as www-data
+# hadolint ignore=DL3066
+USER www-data
+
+# Default of ROADRUNNER_HTTP_ADDRESS
+EXPOSE 8080
+
+# Asks RoadRunner's status plugin whether an HTTP worker is ready; every second while the container starts, every 30
+# seconds after
+HEALTHCHECK --interval=30s --timeout=5s --start-period=40s --start-interval=1s --retries=3 CMD ["healthcheck"]
+
+# tini, the container's main process, passes SIGTERM on to RoadRunner, which stops gracefully: it lets the requests in
+# flight finish, within Docker's default 10-second grace period when they end in time, and exits with 1 when its
+# plugins have not stopped within ROADRUNNER_GRACE_PERIOD seconds. A command given to docker run gets SIGTERM itself.
+STOPSIGNAL SIGTERM
+
+ENTRYPOINT ["entrypoint"]
 
 #==============================================================================
 # Final Stage (default target of a plain docker build)

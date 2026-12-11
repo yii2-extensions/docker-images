@@ -1,0 +1,13 @@
+{
+    "name": "yii2-extensions/docker-images-road-runner-worker",
+    "description": "Packages of the RoadRunner worker of the image contract tests, installed once per run.",
+    "type": "project",
+    "license": "BSD-3-Clause",
+    "require": {
+        "nyholm/psr7": "^1.8",
+        "roadrunner/http": "^4.2"
+    },
+    "config": {
+        "sort-packages": true
+    }
+}

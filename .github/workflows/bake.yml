@@ -97,8 +97,8 @@ jobs:
         run: bash ../ci/.github/scripts/bake-matrix.sh image
 
   # One job per PHP version and architecture builds and tests the images of every flavor, which share their extension
-  # stages (and the fpm and cli images their root filesystem layer); nine images to test take about three times as long
-  # as the three of the apache flavor alone did.
+  # stages (and the fpm and cli images their root filesystem layer): three images per flavor, twelve with road-runner;
+  # nine took about three times as long as the three of the apache flavor alone did.
   build:
     name: PHP ${{ matrix.php.version }} ${{ matrix.arch }}
     needs: matrix

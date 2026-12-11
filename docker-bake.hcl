@@ -53,10 +53,17 @@ variable "REVISION" {
   default = ""
 }
 
-# Image flavors, each a Dockerfile target and an image repository: Apache in front of PHP-FPM, PHP-FPM alone, and the
-# PHP command line. Their titles, descriptions and io.github.yii2-extensions.flavor labels live in the Dockerfile.
+# Image flavors, each a Dockerfile target and an image repository: Apache in front of PHP-FPM, PHP-FPM alone, the PHP
+# command line, and RoadRunner. Their titles, descriptions and io.github.yii2-extensions.flavor labels live in the
+# Dockerfile.
 variable "FLAVORS" {
-  default = ["apache", "fpm", "cli"]
+  default = ["apache", "fpm", "cli", "road-runner"]
+}
+
+# RoadRunner release copied into the road-runner flavor (ghcr.io/roadrunner-server/roadrunner:<version>); also the
+# default of the Dockerfile's ROADRUNNER_VERSION argument, keep both the same. Dependabot does not track it.
+variable "ROADRUNNER_VERSION" {
+  default = "3.4.0"
 }
 
 # Supported PHP versions. "base" is the tag prefix of the upstream php image; a version whose "base" differs from
@@ -116,6 +123,12 @@ function "build_args" {
   )
 }
 
+# Build arguments of a flavor beyond those of its PHP version and variant: the RoadRunner release of road-runner.
+function "flavor_args" {
+  params = [flavor]
+  result = flavor == "road-runner" ? { ROADRUNNER_VERSION = ROADRUNNER_VERSION } : {}
+}
+
 # Tags of an image: rolling, frozen when VERSION is set, and "latest" for the prod variant of LATEST_PHP.
 function "image_tags" {
   params = [flavor, php, variant]
@@ -155,7 +168,7 @@ target "image" {
     variant = VARIANTS
   }
   target = flavor
-  args   = build_args(php, variant)
+  args   = merge(build_args(php, variant), flavor_args(flavor))
   tags   = image_tags(flavor, php, variant)
 }
 
@@ -169,7 +182,7 @@ target "digest" {
     variant = VARIANTS
   }
   target = flavor
-  args   = build_args(php, variant)
+  args   = merge(build_args(php, variant), flavor_args(flavor))
   output = digest_output(flavor)
 }
 

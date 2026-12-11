@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## v2.8.0 Under development
 
+- feat: add the `road-runner` image flavor: RoadRunner `3.4.0` with PHP workers and `sockets`, configured by variables its `.rr.yaml` reads.
+
 ## v2.7.0 December 11, 2026
 
 - feat: build and publish PHP `8.6` as a stable version, with the extensions that already support it.
