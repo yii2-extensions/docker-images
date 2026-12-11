@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## v2.7.0 Under development
 
+- feat: build and publish PHP `8.6` as a stable version, with the extensions that already support it.
+
 ## v2.6.0 December 10, 2026
 
 - feat: add `APP_BASE_DIR` and `APP_PUBLIC_DIR`, `/etc/entrypoint.d` hooks, a graceful stop, a 1s health start interval and namespaced labels.

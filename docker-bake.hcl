@@ -61,21 +61,26 @@ variable "FLAVORS" {
 
 # Supported PHP versions. "base" is the tag prefix of the upstream php image; a version whose "base" differs from
 # "version" (a release candidate) is experimental and is excluded from the "default" group. "args" holds optional
-# per-version build arguments, such as reduced extension lists for versions the extensions do not support yet.
+# per-version build arguments, such as extension lists that differ from the Dockerfile defaults.
 variable "PHP" {
   default = [
     { version = "8.3", base = "8.3", args = {} },
     { version = "8.4", base = "8.4", args = {} },
     { version = "8.5", base = "8.5", args = {} },
-    # php-extension-installer 2.12.0 has no PHP 8.6 data: PECL builds fall back to pickle, which needs mbstring
-    # (absent from php:8.6-rc and not installable by the installer there), and gd loses libwebpdemux at cleanup.
+    # The Dockerfile lists with these changes (php-extension-installer 2.13.4 on PHP 8.6.0):
+    # - mbstring added: php:8.6 no longer compiles it in.
+    # - Left out until a PECL release builds on PHP 8.6 (latest release and upstream issue given): apcu 5.1.28
+    #   (krakjoe/apcu#634), imagick 3.8.1 (Imagick/imagick#804), redis 6.3.0 (phpredis/phpredis#3002), memcached
+    #   3.4.0 (php-memcached-dev/php-memcached#586), yaml 2.3.0 (php/pecl-file_formats-yaml#111), pdo_oci 1.2.0
+    #   (php/pecl-database-pdo_oci#50), sqlsrv and pdo_sqlsrv 5.13.3 (5.14.0, which adds PHP 8.6, is not on PECL),
+    #   and xdebug 3.5.3, which requires PHP 8.5 or older.
     {
       version = "8.6",
-      base    = "8.6-rc",
+      base    = "8.6",
       args = {
-        PHP_EXTENSIONS_PROD = "@composer bcmath intl opcache pcntl pdo_mysql pdo_pgsql zip"
-        PHP_EXTENSIONS_DEV  = "soap"
-        PHP_EXTENSIONS_FULL = "tidy"
+        PHP_EXTENSIONS_PROD = "@composer bcmath gd intl mbstring opcache pcntl pdo_mysql pdo_pgsql zip"
+        PHP_EXTENSIONS_DEV  = "mongodb soap"
+        PHP_EXTENSIONS_FULL = "oci8 tidy"
       }
     },
   ]

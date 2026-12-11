@@ -130,16 +130,18 @@ touched, apart from the build cache that the derived build leaves, as any build 
 In CI, the build workflow builds every PHP version on `linux/amd64` and `linux/arm64`, one job per version and
 architecture that builds the images of every flavor together (they share their extension stages), loads them on the
 runner and runs the suite against each flavor and variant; a failing test fails the build. The exception is an
-experimental PHP version, a release candidate such as 8.6 today: its jobs may fail without failing the workflow
-(`continue-on-error` in `bake.yml`) and its images are never published, so a passing workflow says nothing about its
-tests; read its jobs. Each run receives the flavor, PHP version and variant of its bake target, and the label tests
-compare them with the image's labels. The release workflow pushes each image by digest, into the package of its flavor,
-with its SBOM and provenance attestations, pulls that digest and runs the suite against it, and pushes manifest lists by
-digest only from the digests that passed; it fails when a planned or pushed manifest list holds any image or attestation
-other than those of the tested digests of its own target. It then signs those manifest lists (see
-[Verify an image](../README.md#verify-an-image)) and only then moves the tags to them, so no tag points to an unsigned
-list. bats-core is checked out at a pinned commit; the scripts are `.github/scripts/bake-test.sh`,
-`.github/scripts/bake-merge.sh`, `.github/scripts/release-sign.sh` and `.github/scripts/release-tag.sh`.
+experimental PHP version, a release candidate whose `base` in `docker-bake.hcl` differs from its version (there is none
+at present): its jobs may fail without failing the workflow (`continue-on-error` in `bake.yml`) and its images are never
+published, so a passing workflow says nothing about its tests; read its jobs. A version with its own extension lists in
+`docker-bake.hcl`, such as PHP 8.6, is tested against those lists. Each run receives the flavor, PHP version and variant
+of its bake target, and the label tests compare them with the image's labels. The release workflow pushes each image by
+digest, into the package of its flavor, with its SBOM and provenance attestations, pulls that digest and runs the suite
+against it, and pushes manifest lists by digest only from the digests that passed; it fails when a planned or pushed
+manifest list holds any image or attestation other than those of the tested digests of its own target. It then signs
+those manifest lists (see [Verify an image](../README.md#verify-an-image)) and only then moves the tags to them, so no
+tag points to an unsigned list. bats-core is checked out at a pinned commit; the scripts are
+`.github/scripts/bake-test.sh`, `.github/scripts/bake-merge.sh`, `.github/scripts/release-sign.sh` and
+`.github/scripts/release-tag.sh`.
 
 ### What each test checks
 

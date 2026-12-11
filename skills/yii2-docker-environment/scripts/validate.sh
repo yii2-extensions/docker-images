@@ -140,15 +140,22 @@ PY
 docker exec "$container" healthcheck
 docker exec "$container" apache2ctl configtest
 docker exec "$container" php -r 'exit(extension_loaded("pdo") && extension_loaded("intl") ? 0 : 1);'
+# PHP 8.6 images ship without the extensions that have no release for it yet: Xdebug, pdo_oci, sqlsrv and pdo_sqlsrv.
+php_minor="$(docker exec "$container" php -r 'echo PHP_MAJOR_VERSION, ".", PHP_MINOR_VERSION;')"
 if [[ "$variant" == prod ]]; then
     docker exec "$container" sh -c '! command -v node'
 else
     docker exec "$container" node --version
     docker exec "$container" npm --version
-    docker exec "$container" php -r 'exit(extension_loaded("xdebug") ? 0 : 1);'
+    if [[ "$php_minor" != 8.6 ]]; then
+        docker exec "$container" php -r 'exit(extension_loaded("xdebug") ? 0 : 1);'
+    fi
 fi
 if [[ "$variant" == full ]]; then
-    docker exec "$container" php -r 'exit(extension_loaded("oci8") && extension_loaded("pdo_oci") && extension_loaded("sqlsrv") && extension_loaded("pdo_sqlsrv") ? 0 : 1);'
+    docker exec "$container" php -r 'exit(extension_loaded("oci8") ? 0 : 1);'
+    if [[ "$php_minor" != 8.6 ]]; then
+        docker exec "$container" php -r 'exit(extension_loaded("pdo_oci") && extension_loaded("sqlsrv") && extension_loaded("pdo_sqlsrv") ? 0 : 1);'
+    fi
 fi
 [[ "$(docker exec "$container" id -u)" == "$(id -u)" ]]
 [[ "$(python3 -c 'import os,sys; print(os.stat(sys.argv[1]).st_uid)' "$work/app/runtime/probe")" == "$(id -u)" ]]
