@@ -5,6 +5,8 @@ All notable changes to this project will be documented in this file.
 The format is based on [Conventional Commits](https://www.conventionalcommits.org/en/v1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## v2.7.0 Under development
+
 ## v2.6.0 December 10, 2026
 
 - feat: add `APP_BASE_DIR` and `APP_PUBLIC_DIR`, `/etc/entrypoint.d` hooks, a graceful stop, a 1s health start interval and namespaced labels.
