@@ -83,7 +83,7 @@ prepare_public_app() {
 }
 
 @test "keeps /app and public/ when APP_BASE_DIR and APP_PUBLIC_DIR are removed from the container environment" {
-    only_for_flavors fpm cli
+    only_for_flavors fpm cli road-runner
 
     # `--env NAME` without a value removes an image variable when NAME is not set where docker runs
     unset APP_BASE_DIR APP_PUBLIC_DIR

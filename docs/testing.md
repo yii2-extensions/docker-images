@@ -81,7 +81,8 @@ for the health start interval), curl, jq and bats-core 1.5 or newer (package `ba
 `bats-core` on Homebrew). Run them as a non-root user: they compare the owners of the files a container creates in a
 bind-mounted project with that user. The image must exist locally; nothing is pushed or published, and the only image
 pulled is the web server that the tests of an `fpm` image put in front of it, `nginx/nginx-unprivileged` pinned by
-digest in `tests/run.sh`, when it is not local yet (`CONTRACT_WEB_IMAGE` selects another).
+digest in `tests/run.sh`, when it is not local yet (`CONTRACT_WEB_IMAGE` selects another). The tests of a `road-runner`
+image install the Composer packages of their RoadRunner worker from Packagist once per run, so they need network access.
 
 Build an image and run the whole suite against it:
 
@@ -95,9 +96,10 @@ label (an image without it is an `apache` image of a release before the flavors)
 it is reported as skipped, as for the variants:
 
 ```bash
-docker buildx bake image-fpm-8-5-dev image-cli-8-5-dev --load
+docker buildx bake image-fpm-8-5-dev image-cli-8-5-dev image-road-runner-8-5-dev --load
 bash tests/run.sh ghcr.io/yii2-extensions/fpm:8.5-debian-dev
 bash tests/run.sh ghcr.io/yii2-extensions/cli:8.5-debian-dev
+bash tests/run.sh ghcr.io/yii2-extensions/road-runner:8.5-debian-dev
 ```
 
 Run one file, or the tests whose name matches a pattern:
@@ -109,9 +111,9 @@ bash tests/run.sh ghcr.io/yii2-extensions/apache:8.5-debian-dev --filter 'HTTP/2
 
 A published image works the same way once pulled, for example `ghcr.io/yii2-extensions/apache:8.5-debian-prod`. The
 flavor, the variant and the PHP version come from the image labels; `tests/run.sh` documents the variables that override
-them. A run takes four to seven minutes per `apache` image, about four per `fpm` image and two per `cli` image. The test
-in `extending.bats` that builds a derived image downloads Debian packages and the PHP source, so it needs network
-access.
+them. A run takes four to seven minutes per `apache` image, about four per `fpm` image, two per `cli` image and three to
+five per `road-runner` image. The test in `extending.bats` that builds a derived image downloads Debian packages and the
+PHP source, so it needs network access.
 
 The tests of an `fpm` image put a web tier in front of it: the helpers start the image on a network of their own and an
 nginx container on that network with
@@ -120,6 +122,14 @@ block of the nginx runtime layer of the starter, which serves the mounted applic
 entry script to PHP-FPM on port 9000. The tests then talk HTTP to nginx, as a user would, and
 [`tests/fpm/fastcgi.php`](https://github.com/yii2-extensions/docker-images/blob/main/tests/fpm/fastcgi.php) asks PHP-FPM
 directly for the pages nginx does not route.
+
+The tests of a `road-runner` image need a real RoadRunner worker. `road-runner.bats` installs the Composer packages of
+[`tests/road-runner/composer.json`](https://github.com/yii2-extensions/docker-images/blob/main/tests/road-runner/composer.json)
+(`roadrunner/http` and `nyholm/psr7`) once per run with the image's own Composer, and each test copies the fixture with
+those packages in `vendor/` and
+[`tests/road-runner/worker.php`](https://github.com/yii2-extensions/docker-images/blob/main/tests/road-runner/worker.php)
+as its `public/index.php`, the entry script that the image's RoadRunner configuration runs. The tests then talk HTTP to
+RoadRunner on port 8080, as a user would.
 
 The output has one line per test: `ok`, `not ok`, or `ok ... # skip` with the reason for a test that does not apply to
 the flavor or the variant or is a [known failure](#known-failures). Below a failing test bats prints the failing line,
@@ -172,7 +182,8 @@ Every test of this file applies to the `apache` flavor only.
 
 #### `health.bats`: health checks
 
-Every test of this file applies to the `apache` flavor only; `fpm.bats` checks the health check of `fpm`.
+Every test of this file applies to the `apache` flavor only; `fpm.bats` and `road-runner.bats` check the health checks
+of `fpm` and `road-runner`.
 
 | Test                                                                                                       | Guarantee                                                 |
 | ---------------------------------------------------------------------------------------------------------- | --------------------------------------------------------- |
@@ -203,33 +214,33 @@ Every test of this file applies to the `apache` flavor only; `fpm.bats` checks t
 
 #### `startup.bats`: startup preparation
 
-| Test                                                                                                    | Guarantee                                               | Flavors         |
-| ------------------------------------------------------------------------------------------------------- | ------------------------------------------------------- | --------------- |
-| creates runtime/, web/assets/ and web/uploads/ before it runs a command                                 | [Startup sequence][], [Composer and console commands][] | `apache`        |
-| dev and full: run composer install at startup when vendor/ is missing                                   | [Composer][], [Quick start](../README.md#quick-start)   | `apache`, `fpm` |
-| prod: skips composer install at startup unless SKIP_COMPOSER_INSTALL is false                           | [Variants][], [Composer][]                              | all             |
-| continues after a failed composer install unless FAIL_ON_COMPOSER_ERROR is true                         | [Composer][], [Upgrading from v1][]                     | all             |
-| runs no migrations unless YII_RUN_MIGRATIONS is true                                                    | [Yii migrations][]                                      | all             |
-| runs yii migrate as the container user when YII_RUN_MIGRATIONS is true                                  | [Yii migrations][]                                      | all             |
-| runs yii migrate as www-data in root mode                                                               | [Yii migrations][]                                      | all             |
-| stops when a migration fails, because FAIL_ON_MIGRATION_ERROR defaults to true                          | [Yii migrations][], [Upgrading from v1][]               | all             |
-| waits for a DB\_\*\_HOST service and continues after the timeout unless FAIL_ON_SERVICE_TIMEOUT is true | [Service wait][]                                        | all             |
+| Test                                                                                                    | Guarantee                                               | Flavors                        |
+| ------------------------------------------------------------------------------------------------------- | ------------------------------------------------------- | ------------------------------ |
+| creates runtime/, web/assets/ and web/uploads/ before it runs a command                                 | [Startup sequence][], [Composer and console commands][] | `apache`                       |
+| dev and full: run composer install at startup when vendor/ is missing                                   | [Composer][], [Quick start](../README.md#quick-start)   | `apache`, `fpm`, `road-runner` |
+| prod: skips composer install at startup unless SKIP_COMPOSER_INSTALL is false                           | [Variants][], [Composer][]                              | all                            |
+| continues after a failed composer install unless FAIL_ON_COMPOSER_ERROR is true                         | [Composer][], [Upgrading from v1][]                     | all                            |
+| runs no migrations unless YII_RUN_MIGRATIONS is true                                                    | [Yii migrations][]                                      | all                            |
+| runs yii migrate as the container user when YII_RUN_MIGRATIONS is true                                  | [Yii migrations][]                                      | all                            |
+| runs yii migrate as www-data in root mode                                                               | [Yii migrations][]                                      | all                            |
+| stops when a migration fails, because FAIL_ON_MIGRATION_ERROR defaults to true                          | [Yii migrations][], [Upgrading from v1][]               | all                            |
+| waits for a DB\_\*\_HOST service and continues after the timeout unless FAIL_ON_SERVICE_TIMEOUT is true | [Service wait][]                                        | all                            |
 
 #### `application.bats`: the application directory
 
-| Test                                                                                                                 | Guarantee                                                                         | Flavors      |
-| -------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------- | ------------ |
-| serves the application from APP_PUBLIC_DIR under APP_BASE_DIR, with its published assets                             | [Application directory][], [Configuration][]                                      | `apache`     |
-| serves the application from APP_PUBLIC_DIR under APP_BASE_DIR as www-data by default                                 | [Application directory][]                                                         | `apache`     |
-| prepares APP_BASE_DIR as the --user: runtime/, assets/ and uploads/ of APP_PUBLIC_DIR, Composer, migrations          | [Application directory][], [Startup sequence][], [Composer][], [Yii migrations][] | all          |
-| prepares APP_BASE_DIR as www-data by default: runtime/, assets/ and uploads/ of APP_PUBLIC_DIR, Composer, migrations | [Application directory][], [Startup sequence][], [Composer][], [Yii migrations][] | all          |
-| keeps /var/www/app and web/ when APP_BASE_DIR and APP_PUBLIC_DIR are removed from the container environment          | [Application directory][] (accepted values)                                       | `apache`     |
-| keeps /app and public/ when APP_BASE_DIR and APP_PUBLIC_DIR are removed from the container environment               | [Application directory][] (accepted values)                                       | `fpm`, `cli` |
-| serves APACHE_DOCUMENT_ROOT instead of APP_PUBLIC_DIR when it is set to another directory                            | [Application directory][] (document root), [Apache and HTTPS][]                   | `apache`     |
-| refuses to start when APP_BASE_DIR is not an absolute path, and names the remedy                                     | [Application directory][] (accepted values)                                       | all          |
-| refuses to start when APP_PUBLIC_DIR leads outside APP_BASE_DIR, and names the remedy                                | [Application directory][] (accepted values)                                       | all          |
-| serves an application whose paths use dots, underscores, hyphens and a nested public directory                       | [Application directory][] (accepted values)                                       | `apache`     |
-| refuses to start when APP_BASE_DIR or APP_PUBLIC_DIR has a character other than letters, digits, . \_ - and /        | [Application directory][] (accepted values)                                       | all          |
+| Test                                                                                                                 | Guarantee                                                                         | Flavors                     |
+| -------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------- | --------------------------- |
+| serves the application from APP_PUBLIC_DIR under APP_BASE_DIR, with its published assets                             | [Application directory][], [Configuration][]                                      | `apache`                    |
+| serves the application from APP_PUBLIC_DIR under APP_BASE_DIR as www-data by default                                 | [Application directory][]                                                         | `apache`                    |
+| prepares APP_BASE_DIR as the --user: runtime/, assets/ and uploads/ of APP_PUBLIC_DIR, Composer, migrations          | [Application directory][], [Startup sequence][], [Composer][], [Yii migrations][] | all                         |
+| prepares APP_BASE_DIR as www-data by default: runtime/, assets/ and uploads/ of APP_PUBLIC_DIR, Composer, migrations | [Application directory][], [Startup sequence][], [Composer][], [Yii migrations][] | all                         |
+| keeps /var/www/app and web/ when APP_BASE_DIR and APP_PUBLIC_DIR are removed from the container environment          | [Application directory][] (accepted values)                                       | `apache`                    |
+| keeps /app and public/ when APP_BASE_DIR and APP_PUBLIC_DIR are removed from the container environment               | [Application directory][] (accepted values)                                       | `fpm`, `cli`, `road-runner` |
+| serves APACHE_DOCUMENT_ROOT instead of APP_PUBLIC_DIR when it is set to another directory                            | [Application directory][] (document root), [Apache and HTTPS][]                   | `apache`                    |
+| refuses to start when APP_BASE_DIR is not an absolute path, and names the remedy                                     | [Application directory][] (accepted values)                                       | all                         |
+| refuses to start when APP_PUBLIC_DIR leads outside APP_BASE_DIR, and names the remedy                                | [Application directory][] (accepted values)                                       | all                         |
+| serves an application whose paths use dots, underscores, hyphens and a nested public directory                       | [Application directory][] (accepted values)                                       | `apache`                    |
+| refuses to start when APP_BASE_DIR or APP_PUBLIC_DIR has a character other than letters, digits, . \_ - and /        | [Application directory][] (accepted values)                                       | all                         |
 
 #### `php.bats`: PHP and the tools of each variant
 
@@ -270,8 +281,8 @@ Every test of this file applies to the `apache` flavor only.
 
 #### `logs-and-stop.bats`: logs and stopping
 
-Every test of this file applies to the `apache` flavor only; `fpm.bats` and `cli.bats` check the logs and the stop of
-the other flavors.
+Every test of this file applies to the `apache` flavor only; `fpm.bats`, `cli.bats` and `road-runner.bats` check the
+logs and the stop of the other flavors.
 
 | Test                                                                                             | Guarantee                                                                 |
 | ------------------------------------------------------------------------------------------------ | ------------------------------------------------------------------------- |
@@ -286,7 +297,8 @@ the other flavors.
 
 #### `extending.bats`: extending the image
 
-Every test of this file applies to every flavor.
+Every test of this file applies to every flavor. The derived image adds `sockets`, or `calendar` to a `road-runner`
+image, which loads `sockets` already.
 
 | Test                                                                                    | Guarantee               |
 | --------------------------------------------------------------------------------------- | ----------------------- |
@@ -363,6 +375,43 @@ Every test of this file applies to the `cli` flavor only.
 | ends a long-running command on docker stop at once, passing SIGTERM on to it                               | [Stopping][] (`cli`), README [Stopping](../README.md#stopping)            |
 | lets a command that handles SIGTERM, such as a queue worker, finish its work and exit with its own status  | [Stopping][] (`cli`), [Console commands and queue workers][]              |
 
+#### `road-runner.bats`: the `road-runner` flavor and its RoadRunner worker
+
+Every test of this file applies to the `road-runner` flavor only.
+
+| Test                                                                                                          | Guarantee                                                              |
+| ------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------- |
+| serves the application from /app on port 8080 through a RoadRunner worker, as the --user                      | [Flavors][], [RoadRunner][]                                            |
+| passes YII_ENV and YII_DEBUG of the container to the workers                                                  | [RoadRunner][]                                                         |
+| serves the files of public/ itself, and passes .php and .htaccess paths to the worker instead of their source | [RoadRunner][] (the image's configuration)                             |
+| loads the sockets extension, which the Composer packages of a RoadRunner worker require                       | [Flavors][], [RoadRunner][]                                            |
+| names its RoadRunner version in a label, the version of the rr it ships                                       | [Image labels][], [RoadRunner][]                                       |
+| runs the workers with OPcache and with PHP errors displayed on standard error, never on standard output       | [RoadRunner][] (workers)                                               |
+| keeps serving when the application raises a PHP warning before its worker starts, and logs the warning        | [RoadRunner][] (workers)                                               |
+| writes a log line per request and the PHP errors of requests to standard error                                | [RoadRunner][] (logs)                                                  |
+| reports healthy to Docker once a worker is ready, asking RoadRunner's status plugin                           | [Health checks][], [RoadRunner][] (health check)                       |
+| reports healthy to Docker within three seconds of serving, because it probes every second while starting      | [Health checks][] (start interval)                                     |
+| asks RoadRunner's status plugin for HEALTHCHECK_PATH, and fails when the plugin does not serve it             | [Health checks][], [RoadRunner][] (health check)                       |
+| fails the healthcheck, and says why, when RoadRunner does not run                                             | [RoadRunner][] (health check)                                          |
+| fails the healthcheck while no worker can start, and passes it again once one can                             | [Health checks][], [RoadRunner][] (workers)                            |
+| stops at startup, and says why, when its workers cannot start                                                 | [RoadRunner][] (workers)                                               |
+| runs RoadRunner and its workers as www-data by default, and as any --user UID:GID                             | [Users and privileges][]                                               |
+| starts as root with --user root and runs RoadRunner and its workers as www-data                               | [Users and privileges][]                                               |
+| serves with a read-only root filesystem, writing nothing outside the application but /tmp                     | [Users and privileges][]                                               |
+| uses the image's configuration without a .rr.yaml, listening where ROADRUNNER_HTTP_ADDRESS says               | [RoadRunner][] (configuration file)                                    |
+| uses the application's .rr.yaml, which reads the image's variables, and logs which file it uses               | [RoadRunner][] (configuration file)                                    |
+| uses an application's .rr.yaml as it is: a hardcoded address stays, and the healthcheck says why it fails     | [RoadRunner][] (configuration file, health check)                      |
+| uses the file ROADRUNNER_CONFIG names, and refuses to start when it names no file                             | [RoadRunner][]                                                         |
+| keeps the defaults of its variables when they are removed from the container environment                      | [RoadRunner][] (configuration file)                                    |
+| serves its RPC on port 6001 of the loopback address and logs JSON lines, the defaults of its variables        | [RoadRunner][]                                                         |
+| serves its RPC where ROADRUNNER_RPC_ADDRESS says and logs in the mode ROADRUNNER_LOG_MODE names               | [RoadRunner][]                                                         |
+| refuses an invalid address, grace period, log mode or HEALTHCHECK_PATH at startup, and names the remedy       | [RoadRunner][]                                                         |
+| runs the startup hooks of /etc/entrypoint.d without arguments before RoadRunner starts                        | [Startup hooks][]                                                      |
+| runs RoadRunner under tini, declares SIGTERM as its stop signal and probes its health every second at start   | [Stopping][] (`road-runner`), [Health checks][]                        |
+| stops cleanly within the 10-second grace period of docker stop                                                | [Stopping][] (`road-runner`), README [Stopping](../README.md#stopping) |
+| lets a request in flight finish before it stops, within the grace period, in each privilege mode              | [Stopping][] (`road-runner`), README [Stopping](../README.md#stopping) |
+| lets a request that outlasts ROADRUNNER_GRACE_PERIOD finish, then exits with 1, within the grace period       | [Stopping][] (`road-runner`)                                           |
+
 ### Known failures
 
 None at the moment. A test that shows the image does not meet a documented behavior is marked with `known_failure` and
@@ -381,7 +430,8 @@ listed here with what was observed, until the image is fixed.
   otherwise); `APP_TARGET=/app start_app APP_BASE_DIR=/app` mounts it elsewhere. `share_app` makes the copy writable for
   the image's own `www-data`, and the test cleanup hands what it created back.
 - For an `fpm` image, `start_app` and `start_container` also start the nginx web tier on a network of the test and set
-  `HTTP_URL` to it, so the request helpers work the same for both web flavors.
+  `HTTP_URL` to it, so the request helpers work the same for both web flavors. For a `road-runner` image they publish
+  port 8080 (or the port of `ROADRUNNER_HTTP_ADDRESS`) only; the application needs the worker of `road-runner.bats`.
 - `start_slow_request` sends a slow request and returns once PHP runs it (the fixture's marker, not a fixed wait);
   `finish_slow_request` collects its answer, and `stop_during_slow_request` stops the container in between.
 - Use `only_for_variants prod` (or `dev full`) for a behavior of some variants only, and `only_for_flavors apache` (or
@@ -398,7 +448,7 @@ shaped like a Yii one, without dependencies, so Composer runs offline:
 - `web/index.php` and `web/.htaccess`: the front controller and its rewrite rules. It answers every routed request with
   JSON describing the request, the user that ran it, `YII_ENV`, `YII_DEBUG` and the effective PHP settings; it runs
   `slow.php` for `/slow`, for a web server that executes the entry script only, and raises a PHP warning with
-  `?warn=NAME`. The tests of the `fpm` and `cli` flavors rename `web/` to `public/`.
+  `?warn=NAME`. The tests of the `fpm`, `cli` and `road-runner` flavors rename `web/` to `public/`.
 - `web/responses.php`: answers with an application error, cookies or its own Content-Security-Policy on request, for the
   checks that Apache passes them through.
 - `web/slow.php`: answers after `?seconds=` (three by default) of sleeping, or of computing with `?busy=1`, which a
@@ -406,6 +456,9 @@ shaped like a Yii one, without dependencies, so Composer runs offline:
   in flight finishes when the container or PHP-FPM stops.
 - `fpm/nginx.conf` and `fpm/fastcgi.php`, next to the fixture: the web tier of the `fpm` tests and a FastCGI client for
   the pages it does not route.
+- `road-runner/worker.php` and `road-runner/composer.json`, next to the fixture: the RoadRunner worker that replaces
+  `public/index.php` in the `road-runner` tests, answering like the front controller (`/slow`, `?warn=NAME`, a warning
+  before the worker loop with `FIXTURE_BOOT_WARNING=1`, a failing boot with `FIXTURE_WORKER_FAILS=1`), and its packages.
 - `yii`: a stand-in for the Yii console script that prints the command it received and the user that ran it, and fails
   when `FIXTURE_MIGRATION_FAILS=1`.
 
@@ -459,7 +512,7 @@ bash skills/yii2-docker-environment/scripts/validate.sh \
 ```
 
 The helper checks the `apache` flavor and refuses an image of another flavor before it creates anything; use the image
-contract tests for the `fpm` and `cli` flavors.
+contract tests for the other flavors.
 
 Requirements: Bash, Docker with a reachable local rootful Linux daemon without user-namespace remapping, curl, Python 3,
 and a non-root host user. The image must already exist locally. Rootless Docker and `userns-remap` change
@@ -531,6 +584,7 @@ installation and activation checks.
 [PHP-FPM health check]: configuration.md#php-fpm-health-check
 [PHP-FPM pool]: configuration.md#php-fpm-pool
 [PHP-FPM status]: configuration.md#php-fpm-status
+[RoadRunner]: configuration.md#roadrunner
 [Service wait]: configuration.md#service-wait
 [Startup hooks]: configuration.md#startup-hooks
 [Startup sequence]: configuration.md#startup-sequence

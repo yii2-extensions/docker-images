@@ -7,7 +7,7 @@
 #
 # Set by tests/run.sh:
 #   IMAGE               image under test: a local tag, or a reference by digest (name@sha256:...)
-#   IMAGE_FLAVOR        apache, fpm or cli
+#   IMAGE_FLAVOR        apache, fpm, cli or road-runner
 #   IMAGE_VARIANT       prod, dev or full
 #   IMAGE_PHP_VERSION   PHP version the image is built for, such as 8.5
 #   CONTRACT_RUN_ID     unique id of the run, part of the name of every container and image the tests create
@@ -20,7 +20,8 @@
 #
 # An fpm image answers FastCGI only, so the start helpers put a web tier in front of it: an nginx container with
 # tests/fpm/nginx.conf on a network of the test, serving the mounted application's public directory and passing the
-# entry script to PHP-FPM. HTTP_URL then points to nginx; HTTPS_URL stays empty.
+# entry script to PHP-FPM. HTTP_URL then points to nginx; HTTPS_URL stays empty. A road-runner image serves HTTP on its
+# port 8080 only, so HTTPS_URL stays empty too; its tests (road-runner.bats) give the application a RoadRunner worker.
 #
 # Containers are named image-contract-<run id>-<test number>-<n> and removed after each test, together with the
 # networks and derived images the test created (see teardown). Nothing else on the Docker host is touched.
@@ -102,9 +103,10 @@ start_app() {
 # Usage: start_container [NAME=value | docker run option]...
 # Starts the image as it is, with its own user and nothing mounted, and HTTP and HTTPS published on loopback. Waits
 # until the container is ready and sets APP (its name), HTTP_URL and HTTPS_URL. The published container ports follow
-# APACHE_HTTP_PORT and APACHE_HTTPS_PORT when they are among the arguments. An fpm image gets its web tier
-# (start_web_tier) unless START_WEB_TIER=false; WEB_APP_MOUNT, set by start_app as host directory:container directory, is
-# the application it serves.
+# APACHE_HTTP_PORT and APACHE_HTTPS_PORT when they are among the arguments; a road-runner image publishes HTTP only,
+# port 8080 or the port of ROADRUNNER_HTTP_ADDRESS. An fpm image gets its web tier (start_web_tier) unless
+# START_WEB_TIER=false; WEB_APP_MOUNT, set by start_app as host directory:container directory, is the application it
+# serves.
 start_container() {
     docker_options "$@"
     new_container
@@ -117,6 +119,15 @@ start_container() {
         if [[ "${START_WEB_TIER:-true}" != false ]]; then
             start_web_tier
         fi
+        return
+    fi
+    if [[ "$IMAGE_FLAVOR" == road-runner ]]; then
+        docker run --detach --pull never --name "$APP" --label "image-contract.run=${CONTRACT_RUN_ID}" \
+            --env COMPOSER_DISABLE_NETWORK=1 --publish "127.0.0.1::${CONTAINER_HTTP_PORT}" \
+            "${DOCKER_OPTIONS[@]}" "$IMAGE" >/dev/null
+        wait_until_ready
+        HTTP_URL="http://$(docker port "$APP" "${CONTAINER_HTTP_PORT}/tcp" | head -n 1)"
+        HTTPS_URL=""
         return
     fi
     docker run --detach --pull never --name "$APP" --label "image-contract.run=${CONTRACT_RUN_ID}" \
@@ -291,8 +302,9 @@ start_slow_request() {
     if [[ "${2:-}" == busy ]]; then
         query+="&busy=1"
     fi
-    # The web tier of an fpm image executes the entry script only, which runs slow.php for /slow
-    if [[ "$IMAGE_FLAVOR" == fpm ]]; then
+    # The web tier of an fpm image executes the entry script only, which runs slow.php for /slow; the RoadRunner worker
+    # of a road-runner image answers /slow itself
+    if [[ "$IMAGE_FLAVOR" == fpm || "$IMAGE_FLAVOR" == road-runner ]]; then
         path=/slow
     fi
     http_get "${path}?${query}&marker=${marker}" >"${BATS_TEST_TMPDIR}/request-body" 2>/dev/null &
@@ -566,6 +578,9 @@ docker_options() {
     DOCKER_OPTIONS=()
     CONTAINER_HTTP_PORT=80
     CONTAINER_HTTPS_PORT=443
+    if [[ "$IMAGE_FLAVOR" == road-runner ]]; then
+        CONTAINER_HTTP_PORT=8080
+    fi
     CONTAINER_PUBLIC_DIR="$APP_PUBLIC"
     for argument in "$@"; do
         if [[ "$argument" =~ ^[A-Z][A-Z0-9_]*= ]]; then
@@ -573,6 +588,7 @@ docker_options() {
             case "$argument" in
                 APACHE_HTTP_PORT=*) CONTAINER_HTTP_PORT="${argument#*=}" ;;
                 APACHE_HTTPS_PORT=*) CONTAINER_HTTPS_PORT="${argument#*=}" ;;
+                ROADRUNNER_HTTP_ADDRESS=*:*) CONTAINER_HTTP_PORT="${argument##*:}" ;;
                 APP_PUBLIC_DIR=?*) CONTAINER_PUBLIC_DIR="${argument#*=}" ;;
             esac
         else

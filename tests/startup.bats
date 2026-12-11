@@ -16,7 +16,7 @@ load helpers
 }
 
 @test "dev and full: run composer install at startup when vendor/ is missing" {
-    only_for_flavors apache fpm
+    only_for_flavors apache fpm road-runner
     only_for_variants dev full
 
     run -0 run_app -- true

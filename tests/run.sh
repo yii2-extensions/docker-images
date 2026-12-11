@@ -10,14 +10,16 @@
 # Requirements: Bash, Docker with a local rootful Linux daemon without user-namespace remapping, curl, jq, and
 # bats-core 1.5 or newer. The image must already exist locally; nothing is pushed or published, and the only image
 # pulled is the web server the tests of an fpm image put in front of it (CONTRACT_WEB_IMAGE), when it is not local yet.
+# The tests of a road-runner image install the Composer packages of their worker from Packagist once per run, and
+# extending.bats builds an extension, so both need network access.
 # The tests run as the calling user, which must not be root, because they compare the owners of the files a container
 # creates in a bind mount with that user.
 #
 # Environment (all optional):
 #   BATS                     bats executable (default: bats on PATH)
-#   IMAGE_FLAVOR             apache, fpm or cli (default: its io.github.yii2-extensions.flavor label, or apache for
-#                            images built before that label, which are all apache images); when set, labels.bats checks
-#                            the label against it, as CI does with the flavor of each bake target
+#   IMAGE_FLAVOR             apache, fpm, cli or road-runner (default: its io.github.yii2-extensions.flavor label, or
+#                            apache for images built before that label, which are all apache images); when set,
+#                            labels.bats checks the label against it, as CI does with the flavor of each bake target
 #   IMAGE_PHP_VERSION        PHP version the image must run (default: its io.github.yii2-extensions.php.version label,
 #                            or php.version for images built before that label)
 #   IMAGE_VARIANT            prod, dev or full (default: its io.github.yii2-extensions.build.type label, or build.type)
@@ -80,7 +82,7 @@ IMAGE_FLAVOR="${IMAGE_FLAVOR:-$(label io.github.yii2-extensions.flavor)}"
 IMAGE_FLAVOR="${IMAGE_FLAVOR:-apache}"
 IMAGE_VARIANT="${IMAGE_VARIANT:-$(label io.github.yii2-extensions.build.type build.type)}"
 IMAGE_PHP_VERSION="${IMAGE_PHP_VERSION:-$(label io.github.yii2-extensions.php.version php.version)}"
-[[ "$IMAGE_FLAVOR" =~ ^(apache|fpm|cli)$ ]] || die "Unknown flavor '${IMAGE_FLAVOR}'; set IMAGE_FLAVOR."
+[[ "$IMAGE_FLAVOR" =~ ^(apache|fpm|cli|road-runner)$ ]] || die "Unknown flavor '${IMAGE_FLAVOR}'; set IMAGE_FLAVOR."
 [[ "$IMAGE_VARIANT" =~ ^(prod|dev|full)$ ]] || die "Unknown variant '${IMAGE_VARIANT}'; set IMAGE_VARIANT."
 [[ "$IMAGE_PHP_VERSION" =~ ^[0-9]+\.[0-9]+$ ]] || die "Unknown PHP version '${IMAGE_PHP_VERSION}'; set IMAGE_PHP_VERSION."
 

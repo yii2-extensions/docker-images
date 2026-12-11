@@ -16,14 +16,14 @@
 </p>
 
 <p align="center">
-    <em>Debian Trixie images for Yii2 applications: Apache 2.4 with PHP-FPM and HTTP/2, PHP-FPM alone, and the PHP command line</em>
+    <em>Debian Trixie images for Yii2 applications: Apache 2.4 with PHP-FPM and HTTP/2, PHP-FPM alone, the PHP command line, and RoadRunner</em>
 </p>
 <!-- markdownlint-enable MD041 -->
 
 These are container images, not Composer extensions. Use them to run an existing Yii application; they do not create an
 application or install the Yii framework by themselves.
 
-The images come in three flavors that share the same PHP build, extensions, variants, user model and entrypoint: each
+The images come in four flavors that share the same PHP build, extensions, variants, user model and entrypoint: each
 prepares the application at startup (directories, Composer, migrations, the startup hooks of a derived image) through an
 entrypoint configured with environment variables.
 
@@ -33,25 +33,31 @@ entrypoint configured with environment variables.
   [nginx](#php-fpm-behind-nginx), for the application in `/app` with its public directory `public/`.
 - **`cli`** runs the PHP command line: console commands, [queue workers](#console-commands-and-queue-workers) and CI
   jobs, for the application in `/app`.
+- **`road-runner`** runs [RoadRunner](https://roadrunner.dev/), which answers HTTP on port 8080 itself, serving the
+  files of `public/` and passing every other request to long-running PHP [worker processes](#roadrunner) of the
+  application in `/app`.
 
 ## Flavors
 
-| Flavor   | Image                            | Main process                      | Application        | Port               | Stop signal | Health check            |
-| -------- | -------------------------------- | --------------------------------- | ------------------ | ------------------ | ----------- | ----------------------- |
-| `apache` | `ghcr.io/yii2-extensions/apache` | `supervisord`: Apache and PHP-FPM | `/var/www/app/web` | HTTP 80, HTTPS 443 | `SIGTERM`   | HTTP request to PHP-FPM |
-| `fpm`    | `ghcr.io/yii2-extensions/fpm`    | PHP-FPM                           | `/app/public`      | FastCGI 9000       | `SIGQUIT`   | FastCGI ping to PHP-FPM |
-| `cli`    | `ghcr.io/yii2-extensions/cli`    | the command, under `tini`         | `/app`             | none               | `SIGTERM`   | none                    |
+| Flavor        | Image                                 | Main process                      | Application        | Port               | Stop signal | Health check             |
+| ------------- | ------------------------------------- | --------------------------------- | ------------------ | ------------------ | ----------- | ------------------------ |
+| `apache`      | `ghcr.io/yii2-extensions/apache`      | `supervisord`: Apache and PHP-FPM | `/var/www/app/web` | HTTP 80, HTTPS 443 | `SIGTERM`   | HTTP request to PHP-FPM  |
+| `fpm`         | `ghcr.io/yii2-extensions/fpm`         | PHP-FPM                           | `/app/public`      | FastCGI 9000       | `SIGQUIT`   | FastCGI ping to PHP-FPM  |
+| `cli`         | `ghcr.io/yii2-extensions/cli`         | the command, under `tini`         | `/app`             | none               | `SIGTERM`   | none                     |
+| `road-runner` | `ghcr.io/yii2-extensions/road-runner` | RoadRunner, under `tini`          | `/app/public`      | HTTP 8080          | `SIGTERM`   | RoadRunner status plugin |
 
-The `fpm` and `cli` flavors use `/app`, `public/` and unprivileged ports. The `apache` flavor keeps `/var/www/app`,
-`web/` and ports 80 and 443 until a major release; `APP_BASE_DIR`, `APP_PUBLIC_DIR`, `APACHE_HTTP_PORT` and
-`APACHE_HTTPS_PORT` move them. The `fpm` and `cli` images of one release share their root filesystem layer, so a host
-that runs both pulls and stores it once; the `cli` image therefore also contains the PHP-FPM binary, which it never
-starts.
+The `fpm`, `cli` and `road-runner` flavors use `/app`, `public/` and unprivileged ports. The `apache` flavor keeps
+`/var/www/app`, `web/` and ports 80 and 443 until a major release; `APP_BASE_DIR`, `APP_PUBLIC_DIR`, `APACHE_HTTP_PORT`
+and `APACHE_HTTPS_PORT` move them. The `fpm` and `cli` images of one release share their root filesystem layer, so a
+host that runs both pulls and stores it once; the `cli` image therefore also contains the PHP-FPM binary, which it never
+starts. The `road-runner` image has a root filesystem layer of its own, the same PHP build plus the `sockets` extension
+that the Composer packages of a RoadRunner worker require, and the `rr` binary in a second layer.
 
 ## Tags
 
 Images are published for `linux/amd64` and `linux/arm64` to one package per flavor, `ghcr.io/yii2-extensions/apache`,
-`ghcr.io/yii2-extensions/fpm` and `ghcr.io/yii2-extensions/cli`, with the same tags in each.
+`ghcr.io/yii2-extensions/fpm`, `ghcr.io/yii2-extensions/cli` and `ghcr.io/yii2-extensions/road-runner`, with the same
+tags in each.
 
 | Tag                                 | Example                  | Lifecycle                                                                                   |
 | ----------------------------------- | ------------------------ | ------------------------------------------------------------------------------------------- |
@@ -60,7 +66,7 @@ Images are published for `linux/amd64` and `linux/arm64` to one package per flav
 | `latest`                            | `latest`                 | Rolling: the `prod` variant of PHP 8.5.                                                     |
 
 The `fpm` and `cli` packages start with v2.6.0; their frozen tags exist from that release on. PHP 8.6 tags exist from
-v2.7.0.
+v2.7.0. The `road-runner` package starts with v2.8.0.
 
 - PHP versions: `8.3`, `8.4`, `8.5`, `8.6`. The PHP 8.6 images are thread-safe (ZTS), as upstream builds every PHP 8.6
   image, and have fewer extensions (see [Variants](#variants)); PHP 8.3 to 8.5 are not thread-safe (NTS).
@@ -110,24 +116,25 @@ The signature covers the manifest list, which names each platform image and its 
 
 The images carry these labels, readable with `docker image inspect --format '{{json .Config.Labels}}' IMAGE`:
 
-| Label                                                              | Value                                                                                 |
-| ------------------------------------------------------------------ | ------------------------------------------------------------------------------------- |
-| `org.opencontainers.image.title`, `description`, `documentation`   | Name of the flavor, PHP version and variant, link to this README.                     |
-| `org.opencontainers.image.source`, `licenses`, `vendor`, `authors` | This repository, `BSD-3-Clause`, `yii2-extensions`.                                   |
-| `org.opencontainers.image.version`                                 | Release the image was built from (`X.Y.Z`), also on weekly rebuilds; `dev` otherwise. |
-| `org.opencontainers.image.created`, `revision`                     | Build time and source commit, on every image built by CI.                             |
-| `org.opencontainers.image.base.name`                               | Official PHP image the build starts from, such as `php:8.5-fpm-trixie`.               |
-| `io.github.yii2-extensions.flavor`                                 | `apache`, `fpm` or `cli`.                                                             |
-| `io.github.yii2-extensions.php.version`, `build.type`              | PHP version (`8.5`) and variant (`prod`, `dev`, `full`).                              |
-| `io.github.yii2-extensions.debian.version`                         | `trixie`.                                                                             |
-| `io.github.yii2-extensions.apache.version`                         | `2.4`, in the `apache` flavor only.                                                   |
+| Label                                                              | Value                                                                                     |
+| ------------------------------------------------------------------ | ----------------------------------------------------------------------------------------- |
+| `org.opencontainers.image.title`, `description`, `documentation`   | Name of the flavor, PHP version and variant, link to this README.                         |
+| `org.opencontainers.image.source`, `licenses`, `vendor`, `authors` | This repository, `BSD-3-Clause`, `yii2-extensions`.                                       |
+| `org.opencontainers.image.version`                                 | Release the image was built from (`X.Y.Z`), also on weekly rebuilds; `dev` otherwise.     |
+| `org.opencontainers.image.created`, `revision`                     | Build time and source commit, on every image built by CI.                                 |
+| `org.opencontainers.image.base.name`                               | Official PHP image the build starts from, such as `php:8.5-fpm-trixie`.                   |
+| `io.github.yii2-extensions.flavor`                                 | `apache`, `fpm`, `cli` or `road-runner`.                                                  |
+| `io.github.yii2-extensions.php.version`, `build.type`              | PHP version (`8.5`) and variant (`prod`, `dev`, `full`).                                  |
+| `io.github.yii2-extensions.debian.version`                         | `trixie`.                                                                                 |
+| `io.github.yii2-extensions.apache.version`                         | `2.4`, in the `apache` flavor only.                                                       |
+| `io.github.yii2-extensions.roadrunner.version`                     | RoadRunner release of the `rr` binary, such as `3.4.0`, in the `road-runner` flavor only. |
 
 In the `apache` flavor, the labels `php.version`, `build.type`, `apache.version`, `debian.version` and `maintainer`,
 without a namespace, keep their values for compatibility; a future major release may remove them, so read the
-`io.github.yii2-extensions.*` keys instead. The `fpm` and `cli` flavors carry the namespaced keys only. Images of v2.5.0
-and earlier lack the `io.github.yii2-extensions.*` keys, and their rolling tags lack `version`; images built before the
-flavors lack `io.github.yii2-extensions.flavor` and are all `apache` images. The digest of the base image is recorded in
-the provenance attestation rather than in a label.
+`io.github.yii2-extensions.*` keys instead. The `fpm`, `cli` and `road-runner` flavors carry the namespaced keys only.
+Images of v2.5.0 and earlier lack the `io.github.yii2-extensions.*` keys, and their rolling tags lack `version`; images
+built before the flavors lack `io.github.yii2-extensions.flavor` and are all `apache` images. The digest of the base
+image is recorded in the provenance attestation rather than in a label.
 
 ## Quick start
 
@@ -264,6 +271,42 @@ server block passes the entry script only, so PHP-FPM's ping and status pages st
 installs the dependencies at startup in `dev` and `full` as in the `apache` flavor, and `/app/runtime`,
 `/app/public/assets` and `/app/public/uploads` belong to the `user:` you set.
 
+### RoadRunner
+
+The `road-runner` flavor runs [RoadRunner](https://roadrunner.dev/) in `/app`: it answers HTTP on port 8080, serves the
+files of `public/` itself and passes every other request to PHP worker processes that start once and serve request after
+request. The application provides the worker: its entry script runs the RoadRunner worker loop, with the Composer
+packages `roadrunner/http` and a PSR-7 implementation such as `nyholm/psr7` (they require the `sockets` extension, which
+this flavor loads). With Docker Compose, from an application whose entry script `public/index.php` is such a worker:
+
+```yaml
+services:
+  app:
+    image: ghcr.io/yii2-extensions/road-runner:8.5-debian-dev
+    user: "${APP_UID:?Set APP_UID}:${APP_GID:?Set APP_GID}"
+    ports:
+      - "127.0.0.1:8080:8080"
+    volumes:
+      - .:/app
+    environment:
+      YII_ENV: dev
+      YII_DEBUG: "1"
+```
+
+```bash
+APP_UID="$(id -u)" APP_GID="$(id -g)" docker compose up -d --wait
+curl --fail http://127.0.0.1:8080/
+```
+
+RoadRunner reads the application's `.rr.yaml` as it is, or the image's `/etc/rr.yaml` when the application has none. The
+image and the configuration agree through environment variables that the file reads, such as
+`address: "${ROADRUNNER_HTTP_ADDRESS}"`: the image's file reads all of them, and an application's own file should too,
+otherwise the server listens where the file says and the health check, which asks the status plugin on
+`ROADRUNNER_STATUS_ADDRESS`, fails. The entrypoint logs which file is used and which of those variables it does not
+read. See [RoadRunner](docs/configuration.md#roadrunner) for the variables and a complete `.rr.yaml`. A worker's
+standard output is its protocol with RoadRunner, so the image displays PHP errors on standard error, where RoadRunner
+logs them. The workers keep the application in memory: restart the container to load code changes.
+
 ### Console commands and queue workers
 
 The `cli` flavor runs the command you give it in `/app`, as the container user, and exits with its status:
@@ -328,30 +371,35 @@ Compressed size of the PHP 8.5 images:
 The most common settings are listed below. See the [configuration reference](docs/configuration.md) for every variable,
 its default, the flavors it applies to and the startup sequence. The `APACHE_*`, `SSL_*` and health endpoint rows
 configure Apache, in the `apache` flavor only. The `fpm` flavor reads the `PHP_*` variables too, and `ENABLE_FPM_STATUS`
-with another meaning (below); the `cli` flavor reads neither (the command line reads the variant's `php.ini` settings).
+with another meaning (below); the `cli` and `road-runner` flavors read neither (the command line reads the variant's
+`php.ini` settings). The `ROADRUNNER_*` rows apply to the `road-runner` flavor only.
 
-| Variable                 | Default                                        | Description                                                                                        |
-| ------------------------ | ---------------------------------------------- | -------------------------------------------------------------------------------------------------- |
-| `APP_BASE_DIR`           | `/var/www/app`, `/app` (`fpm`, `cli`)          | Application directory: startup steps, Composer, migrations.                                        |
-| `APP_PUBLIC_DIR`         | `web`, `public` (`fpm`, `cli`)                 | Public directory, relative to `APP_BASE_DIR`.                                                      |
-| `APACHE_DOCUMENT_ROOT`   | `/var/www/app/web`                             | Document root; any other value wins over `APP_PUBLIC_DIR`.                                         |
-| `APACHE_HTTP_PORT`       | `80`                                           | HTTP port inside the container.                                                                    |
-| `APACHE_HTTPS_PORT`      | `443`                                          | HTTPS port inside the container.                                                                   |
-| `APACHE_SSL_ENABLED`     | `true`                                         | HTTPS with HTTP/2 on `APACHE_HTTPS_PORT`.                                                          |
-| `APACHE_SSL_REDIRECT`    | `false`                                        | Redirect HTTP to HTTPS.                                                                            |
-| `SSL_AUTO_GENERATE`      | `true`                                         | Generate a self-signed certificate when none is mounted.                                           |
-| `SSL_CERT_FILE`          | `/etc/apache2/ssl/cert.pem`                    | Mounted certificate, readable by the container user.                                               |
-| `SSL_KEY_FILE`           | `/etc/apache2/ssl/key.pem`                     | Mounted private key, readable by the container user.                                               |
-| `SKIP_COMPOSER_INSTALL`  | `true` for `prod` and `cli`, `false` otherwise | Skip `composer install` at startup.                                                                |
-| `YII_RUN_MIGRATIONS`     | `false`                                        | Run `yii migrate` at startup.                                                                      |
-| `WAIT_FOR_SERVICES`      | `false`                                        | Wait for the `DB_*_HOST` services before starting.                                                 |
-| `ENABLE_HEALTH_ENDPOINT` | `true`                                         | Serve the public health endpoint at `HEALTHCHECK_PATH`.                                            |
-| `ENABLE_FPM_STATUS`      | `false`                                        | `apache`: serve the PHP-FPM status and ping pages to loopback only. `fpm`: enable the status page. |
-| `PHP_MEMORY_LIMIT`       | `256M`                                         | PHP memory limit; every `PHP_*` setting is listed in the docs.                                     |
+| Variable                    | Default                                          | Description                                                                                                             |
+| --------------------------- | ------------------------------------------------ | ----------------------------------------------------------------------------------------------------------------------- |
+| `APP_BASE_DIR`              | `/var/www/app`, `/app` (other flavors)           | Application directory: startup steps, Composer, migrations.                                                             |
+| `APP_PUBLIC_DIR`            | `web`, `public` (other flavors)                  | Public directory, relative to `APP_BASE_DIR`.                                                                           |
+| `APACHE_DOCUMENT_ROOT`      | `/var/www/app/web`                               | Document root; any other value wins over `APP_PUBLIC_DIR`.                                                              |
+| `APACHE_HTTP_PORT`          | `80`                                             | HTTP port inside the container.                                                                                         |
+| `APACHE_HTTPS_PORT`         | `443`                                            | HTTPS port inside the container.                                                                                        |
+| `APACHE_SSL_ENABLED`        | `true`                                           | HTTPS with HTTP/2 on `APACHE_HTTPS_PORT`.                                                                               |
+| `APACHE_SSL_REDIRECT`       | `false`                                          | Redirect HTTP to HTTPS.                                                                                                 |
+| `SSL_AUTO_GENERATE`         | `true`                                           | Generate a self-signed certificate when none is mounted.                                                                |
+| `SSL_CERT_FILE`             | `/etc/apache2/ssl/cert.pem`                      | Mounted certificate, readable by the container user.                                                                    |
+| `SSL_KEY_FILE`              | `/etc/apache2/ssl/key.pem`                       | Mounted private key, readable by the container user.                                                                    |
+| `SKIP_COMPOSER_INSTALL`     | `true` for `prod` and `cli`, `false` otherwise   | Skip `composer install` at startup.                                                                                     |
+| `YII_RUN_MIGRATIONS`        | `false`                                          | Run `yii migrate` at startup.                                                                                           |
+| `WAIT_FOR_SERVICES`         | `false`                                          | Wait for the `DB_*_HOST` services before starting.                                                                      |
+| `ENABLE_HEALTH_ENDPOINT`    | `true`                                           | Serve the public health endpoint at `HEALTHCHECK_PATH`.                                                                 |
+| `ENABLE_FPM_STATUS`         | `false`                                          | `apache`: serve the PHP-FPM status and ping pages to loopback only. `fpm`: enable the status page.                      |
+| `PHP_MEMORY_LIMIT`          | `256M`                                           | PHP memory limit; every `PHP_*` setting is listed in the docs.                                                          |
+| `ROADRUNNER_HTTP_ADDRESS`   | `0.0.0.0:8080`                                   | Address of RoadRunner's HTTP server, which the configuration file reads.                                                |
+| `ROADRUNNER_STATUS_ADDRESS` | `127.0.0.1:2114`                                 | Address of RoadRunner's status plugin, which the configuration file reads and the health check asks.                    |
+| `ROADRUNNER_CONFIG`         | unset                                            | RoadRunner configuration file instead of `.rr.yaml` in `APP_BASE_DIR`, absolute or relative to it.                      |
+| `HEALTHCHECK_PATH`          | `/health`, `/health?plugin=http` (`road-runner`) | `apache`: path of the public health endpoint. `road-runner`: what the health check asks RoadRunner's status plugin for. |
 
 In the `apache` flavor, `APP_BASE_DIR` and `APP_PUBLIC_DIR` default to the paths of earlier releases, so a container
 that sets neither behaves as before. To mount the application at `/app` with its `public/` directory, the defaults of
-the `fpm` and `cli` flavors, set both and the working directory:
+the other flavors, set both and the working directory:
 `-e APP_BASE_DIR=/app -e APP_PUBLIC_DIR=public -w /app -v "$PWD":/app` (see the
 [application directory](docs/configuration.md#application-directory) for how they relate to `APACHE_DOCUMENT_ROOT`).
 
@@ -376,16 +424,17 @@ docker run -d -p 80:80 -p 443:443 \
 ## Users and privileges
 
 The whole stack runs as the container user: the entrypoint, then `supervisord`, Apache and PHP-FPM (`apache`), PHP-FPM
-(`fpm`) or the command (`cli`). The default and arbitrary-UID modes run without root; root mode is an explicit choice:
+(`fpm`), RoadRunner and its workers (`road-runner`) or the command (`cli`). The default and arbitrary-UID modes run
+without root; root mode is an explicit choice:
 
 - **`www-data`** (default, the image declares `USER www-data`).
 - **Any UID**, with `--user <uid>:<gid>` or Compose `user:`. The UID needs no account in the image, so files created in
   a bind-mounted project belong to the host user. The entrypoint cannot change ownership in this mode; when the
   application directory is not writable it says so and names the remedy.
 - **Root**, as an explicit opt-in with `--user root`: the entrypoint initializes as root (directories, `FIX_PERMS`
-  before a Composer install), then Apache and PHP-FPM drop their workers to `www-data`, as in v1; a `cli` command runs
-  as root. Nothing root sources, executes or loads may be written by `www-data`, and the generated private key is
-  readable by root only.
+  before a Composer install), then Apache and PHP-FPM drop their workers to `www-data`, as in v1, and RoadRunner starts
+  as `www-data` with its workers; a `cli` command runs as root. Nothing root sources, executes or loads may be written
+  by `www-data`, and the generated private key is readable by root only.
 
 Runtime state (pid files, sockets, the Apache runtime environment, generated certificates, PHP sessions and temporary
 files) lives under `/run/yii2` and is created at every start for the running user. In the two non-root modes no process
@@ -395,7 +444,7 @@ Ports 80 and 443 of the `apache` flavor work as a non-root user under `docker ru
 processes to bind every port. Kubernetes, `--network host` and other runtimes that keep ports below 1024 privileged need
 `APACHE_HTTP_PORT` and `APACHE_HTTPS_PORT` (for example `8080` and `8443`); the entrypoint stops with that remedy when
 the configured port cannot be bound. The container side of the port mappings changes with them: `-p 8080:80` becomes
-`-p 8080:8080`. Port 9000 of the `fpm` flavor is unprivileged. See the
+`-p 8080:8080`. Port 9000 of the `fpm` flavor and port 8080 of the `road-runner` flavor are unprivileged. See the
 [configuration reference](docs/configuration.md#users-and-privileges) for the read-only root filesystem flags.
 
 ## Health checks
@@ -408,13 +457,19 @@ the configured port cannot be bound. The container side of the port mappings cha
   talks to it, and fails when no worker answers `pong` within three seconds. The ping page is `PHP_FPM_PING_PATH`; the
   web server does not route it.
 - `cli`: no `HEALTHCHECK`; a command has nothing to probe, and a worker's health is the application's to define.
+- `road-runner`: the `healthcheck` command asks RoadRunner's status plugin on `ROADRUNNER_STATUS_ADDRESS` for
+  `HEALTHCHECK_PATH`, by default `/health?plugin=http`, which answers 200 while at least one HTTP worker is ready, and
+  says why when it fails: no answer (RoadRunner not running, or a configuration file that does not enable the plugin on
+  that address) or the status of the answer (503 while no worker is ready, for example while every worker fails at
+  boot). A layer that wants a stricter probe sets `HEALTHCHECK_PATH=/ready?plugin=http`, which also fails while every
+  worker is busy.
 - While the container starts, the `HEALTHCHECK` probes every second (`--start-interval=1s`, Docker Engine 25 or newer),
   so Docker reports it healthy about a second after it answers; then every 30 seconds.
 
 ## Stopping
 
 `docker stop` stops every flavor within Docker's and Compose's default 10-second grace period, in every user mode; the
-`apache` and `fpm` flavors let the requests in flight finish and exit with status 0:
+`apache`, `fpm` and `road-runner` flavors let the requests in flight finish and exit with status 0:
 
 - `apache`: `supervisord` stops Apache gracefully, giving those requests up to `APACHE_GRACEFUL_SHUTDOWN_TIMEOUT`
   seconds (default `4`), then PHP-FPM.
@@ -422,6 +477,10 @@ the configured port cannot be bound. The container side of the port mappings cha
   `PHP_FPM_PROCESS_CONTROL_TIMEOUT` seconds (default `5`).
 - `cli`: `tini` passes `SIGTERM` on to the command, which ends at once unless it handles the signal itself, as a queue
   worker does; the container then exits with the command's status (`143` when the signal ended it).
+- `road-runner`: `tini` passes `SIGTERM` on to RoadRunner, which stops accepting requests, lets those in flight finish
+  and stops its workers. It does not end a running request: one that outlasts `ROADRUNNER_GRACE_PERIOD` (default `5`)
+  still gets its answer, then RoadRunner exits with status 1; one that outlasts Docker's grace period is killed with the
+  container.
 
 See [Stopping](docs/configuration.md#stopping) for the sequences and for longer grace periods.
 
@@ -465,10 +524,10 @@ COPY --chmod=0755 docker/entrypoint.d/ /etc/entrypoint.d/
 ```
 
 The entrypoint runs every `*.sh` file there in version order of the names (`9-a.sh` before `10-b.sh`), after its own
-steps and before the stack (`supervisord`, PHP-FPM) or the command starts, as the container user, with the command as
-arguments; a hook that fails stops the container. Symbolic links are followed, and the file a hook resolves to is what
-runs. In root mode it runs a hook only when that file, the hook directory and every directory above them belong to root
-and only root can write them. See [startup hooks](docs/configuration.md#startup-hooks).
+steps and before the stack (`supervisord`, PHP-FPM, RoadRunner) or the command starts, as the container user, with the
+command as arguments; a hook that fails stops the container. Symbolic links are followed, and the file a hook resolves
+to is what runs. In root mode it runs a hook only when that file, the hook directory and every directory above them
+belong to root and only root can write them. See [startup hooks](docs/configuration.md#startup-hooks).
 
 ## Upgrading from v1
 
@@ -536,12 +595,12 @@ without ever using it.
 See [testing](docs/testing.md) for isolated runtime validation and the distinction between the fixture and a real
 application test. No build command below publishes images; never use the `digest-*` targets for local validation.
 
-`docker-bake.hcl` is the single source of truth for flavors, PHP versions, variants and tags. Adding a PHP version is
-one entry in its `PHP` variable; an entry whose `base` differs from `version` (a release candidate, such as
-`<version>-rc`) is experimental, excluded from the default group, built only by naming its targets and never published.
-`latest` follows the `LATEST_PHP` variable, not the newest version. Targets are named `image-<flavor>-<php>-<variant>`;
-the `apache` images also keep their earlier names, such as `image-8-5-dev`. One Dockerfile, `src/Dockerfile`, builds
-every flavor from the same PHP and extension stages.
+`docker-bake.hcl` is the single source of truth for flavors, PHP versions, the RoadRunner release, variants and tags.
+Adding a PHP version is one entry in its `PHP` variable; an entry whose `base` differs from `version` (a release
+candidate, such as `<version>-rc`) is experimental, excluded from the default group, built only by naming its targets
+and never published. `latest` follows the `LATEST_PHP` variable, not the newest version. Targets are named
+`image-<flavor>-<php>-<variant>`; the `apache` images also keep their earlier names, such as `image-8-5-dev`. One
+Dockerfile, `src/Dockerfile`, builds every flavor from the same PHP and extension stages.
 
 ```bash
 # Build every stable image (every flavor, PHP 8.3 to 8.6, all variants)
