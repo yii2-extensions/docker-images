@@ -57,12 +57,13 @@ Images are published for `linux/amd64` and `linux/arm64` to one package per flav
 | ----------------------------------- | ------------------------ | ------------------------------------------------------------------------------------------- |
 | `<php>-debian-<variant>`            | `8.5-debian-prod`        | Rolling: rebuilt weekly from the latest release to pick up PHP and Debian security patches. |
 | `<php>-debian-<variant>-v<version>` | `8.5-debian-prod-v2.0.0` | Frozen at release time.                                                                     |
-| `latest`                            | `latest`                 | Rolling: the `prod` variant of the newest stable PHP version (currently 8.5).               |
+| `latest`                            | `latest`                 | Rolling: the `prod` variant of PHP 8.5.                                                     |
 
-The `fpm` and `cli` packages start with v2.6.0; their frozen tags exist from that release on.
+The `fpm` and `cli` packages start with v2.6.0; their frozen tags exist from that release on. PHP 8.6 tags exist from
+v2.7.0.
 
-- PHP versions: `8.3`, `8.4`, `8.5`. PHP 8.6 is built in CI from its release candidate as an experimental job and is not
-  published until it is stable.
+- PHP versions: `8.3`, `8.4`, `8.5`, `8.6`. The PHP 8.6 images are thread-safe (ZTS), as upstream builds every PHP 8.6
+  image, and have fewer extensions (see [Variants](#variants)); PHP 8.3 to 8.5 are not thread-safe (NTS).
 - Variants: `prod`, `dev`, `full`.
 
 Rolling tags move when the release workflow rebuilds them; an existing container does not update itself. Pull the
@@ -76,8 +77,8 @@ before changing versions:
 docker buildx imagetools inspect ghcr.io/yii2-extensions/apache:8.5-debian-dev-v2.0.0
 ```
 
-The release workflow publishes stable versions only. Locally generated Bake tags, particularly PHP 8.6 tags, are not
-evidence that those images exist in the registry.
+The release workflow publishes stable versions only. Locally generated Bake tags are not evidence that those images
+exist in the registry.
 
 ## Verify an image
 
@@ -307,6 +308,11 @@ Every flavor has the three variants, with the same extensions, tools and PHP set
 - `full`: `dev` plus the Oracle and SQL Server drivers, JIT disabled and assertions executed as in `dev` (Xdebug is
   loaded); intended for test suites that cover every database driver.
 
+The PHP 8.6 images add mbstring, which PHP 8.6 no longer bundles, and leave out the extensions whose latest release does
+not build on PHP 8.6 yet: apcu, imagick and redis (`prod`), memcached, xdebug and yaml (`dev`), pdo_oci, pdo_sqlsrv and
+sqlsrv (`full`). Their 8.6 `dev` and `full` images therefore have no Xdebug. Each one returns when its release supports
+PHP 8.6; `docker-bake.hcl` names the release and the upstream issue of each.
+
 Compressed size of the PHP 8.5 images:
 
 | Variant | v1.1.0    | v2.0.0    |
@@ -529,13 +535,14 @@ See [testing](docs/testing.md) for isolated runtime validation and the distincti
 application test. No build command below publishes images; never use the `digest-*` targets for local validation.
 
 `docker-bake.hcl` is the single source of truth for flavors, PHP versions, variants and tags. Adding a PHP version is
-one entry in its `PHP` variable; an entry whose `base` differs from `version` (a release candidate such as `8.6-rc`) is
-experimental, excluded from the default group and never published. Targets are named `image-<flavor>-<php>-<variant>`;
+one entry in its `PHP` variable; an entry whose `base` differs from `version` (a release candidate, such as
+`<version>-rc`) is experimental, excluded from the default group, built only by naming its targets and never published.
+`latest` follows the `LATEST_PHP` variable, not the newest version. Targets are named `image-<flavor>-<php>-<variant>`;
 the `apache` images also keep their earlier names, such as `image-8-5-dev`. One Dockerfile, `src/Dockerfile`, builds
 every flavor from the same PHP and extension stages.
 
 ```bash
-# Build every stable image (every flavor, PHP 8.3 to 8.5, all variants)
+# Build every stable image (every flavor, PHP 8.3 to 8.6, all variants)
 docker buildx bake
 
 # Build one image and load it into the local image store
@@ -543,9 +550,6 @@ docker buildx bake image-fpm-8-5-dev --load
 
 # Build the apache image under its earlier target name
 docker buildx bake image-8-5-dev --load
-
-# Build the experimental PHP 8.6 image
-docker buildx bake image-cli-8-6-prod --load
 
 # Print every image target as JSON
 docker buildx bake --print image

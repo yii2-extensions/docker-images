@@ -27,9 +27,10 @@ docker buildx version
 
 Read the [flavor](../README.md#flavors), [tag](../README.md#tags) and [variant](../README.md#variants) tables. Each
 flavor is its own package with the same tags: `ghcr.io/yii2-extensions/apache`, `ghcr.io/yii2-extensions/fpm` and
-`ghcr.io/yii2-extensions/cli`. PHP 8.3, 8.4 and 8.5 have `prod`, `dev` and `full` variants; PHP 8.6 is an experimental
-local/CI build, excluded from release publication. `latest` currently selects PHP 8.5 `prod`, which skips Composer at
-startup and is not the development default. The `fpm` and `cli` packages exist from v2.6.0.
+`ghcr.io/yii2-extensions/cli`. PHP 8.3, 8.4, 8.5 and 8.6 have `prod`, `dev` and `full` variants; the PHP 8.6 images,
+published from v2.7.0, are thread-safe (ZTS) and have fewer extensions, without Xdebug (see the variant table). `latest`
+currently selects PHP 8.5 `prod`, which skips Composer at startup and is not the development default. The `fpm` and
+`cli` packages exist from v2.6.0.
 
 ```bash
 docker buildx imagetools inspect ghcr.io/yii2-extensions/apache:8.5-debian-dev-v2.0.0
