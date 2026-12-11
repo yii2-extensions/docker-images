@@ -91,9 +91,13 @@ runtime_unwritable() {
 php_error_reporting_resolve() {
     local expression="${PHP_ERROR_REPORTING:-E_ALL & ~E_DEPRECATED}" level
 
-    # shellcheck disable=SC2016 # PHP code: $argv is PHP's, not the shell's
+    # PHP code: $argv is PHP's, not the shell's. A deprecated constant (E_STRICT from PHP 8.4) must not print its notice
+    # into the result, so nothing is displayed.
+    # shellcheck disable=SC2016
+    local code='echo eval("return (int) (" . $argv[1] . ");");'
+
     if [[ ! "$expression" =~ ^[A-Z_0-9\ \&\|\^~\(\)-]+$ ]] \
-        || ! level="$(php -r 'echo eval("return (int) (" . $argv[1] . ");");' -- "$expression" 2>/dev/null)" \
+        || ! level="$(php -d display_errors=0 -r "$code" -- "$expression" 2>/dev/null)" \
         || [[ ! "$level" =~ ^-?[0-9]+$ ]]; then
         log ERROR "PHP_ERROR_REPORTING is not an error level: ${expression}"
         log INFO "Remedy: use error constants, numbers and & | ^ ~ ( ), for example 'E_ALL & ~E_DEPRECATED' or -1"

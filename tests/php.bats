@@ -123,6 +123,8 @@ variant_extensions() {
     assert_json "$(http_get /site/index)" '.ini.error_reporting == (.constants.E_ERROR + .constants.E_WARNING)'
 
     run -0 run_app PHP_ERROR_REPORTING=-1 -- true
+    # E_STRICT is deprecated from PHP 8.4: naming it must not turn its deprecation notice into the level.
+    run -0 run_app PHP_ERROR_REPORTING='E_ALL & ~E_DEPRECATED & ~E_STRICT' -- true
 
     run -1 run_app PHP_ERROR_REPORTING='system("id")' -- true
 
