@@ -8,6 +8,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## v2.7.0 Under development
 
 - feat: build and publish PHP `8.6` as a stable version, with the extensions that already support it.
+- ci: store signatures in the `signatures` package and the build cache in `buildcache`, so image packages list image tags only.
 
 ## v2.6.0 December 10, 2026
 

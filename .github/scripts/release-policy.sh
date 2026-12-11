@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # shellcheck shell=bash
 # Release signing policy shared by release-resolve.sh, release-sign.sh and release-tag.sh, so the ref a release may
-# run from and the certificate identity its signatures are verified against cannot drift apart.
+# run from, the certificate identity its signatures are verified against and the repository that holds them cannot
+# drift apart.
 #
 # Usage: source "$(dirname "${BASH_SOURCE[0]}")/release-policy.sh"
 #
@@ -26,6 +27,24 @@ release_ref_allowed() {
 # Prints the anchored certificate identity regexp of the release workflow of the repository.
 release_identity() {
     printf '^https://github\\.com/%s/\\.github/workflows/release\\.yml@%s$\n' "${1//./\\.}" "$RELEASE_REFS"
+}
+
+# Usage: release_signature_repository <image>@<digest>...
+# Prints the repository that holds the signatures of the given manifest lists, for cosign's COSIGN_REPOSITORY: the
+# `signatures` package next to the image packages. GHCR has no referrers API, so cosign stores each signature under a
+# `sha256-<hex>` tag; in a package of their own those tags do not show up among the image tags of each flavor. Users
+# set the same variable to verify (README.md "Verify an image"). Fails when the lists do not share one namespace.
+release_signature_repository() {
+    local reference candidate repository=''
+    for reference in "$@"; do
+        candidate="${reference%@*}"
+        [[ "$candidate" == */* ]] || return 1
+        candidate="${candidate%/*}/signatures"
+        [[ -z "$repository" || "$repository" == "$candidate" ]] || return 1
+        repository="$candidate"
+    done
+    [[ -n "$repository" ]] || return 1
+    printf '%s\n' "$repository"
 }
 
 # Usage: release_published <JSON>

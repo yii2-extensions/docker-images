@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # shellcheck shell=bash
-# Bake target helpers shared by bake-build.sh, bake-test.sh and bake-merge.sh.
+# Bake target helpers shared by bake-build.sh, bake-test.sh, bake-merge.sh and registry-cleanup.sh.
 #
 # Usage: source "$(dirname "${BASH_SOURCE[0]}")/bake-targets.sh"
 #
@@ -19,3 +19,11 @@ readonly BAKE_JQ_REPOSITORY='
             | select(. != null and . != "")] | first)
         // ((.tags // [])[0] // "" | sub(":[^:/]*$"; ""));
 '
+
+# Usage: bake_cache_repository <apache image repository>
+# Prints the repository of the registry build cache: the `buildcache` package next to the image packages, one tag per
+# PHP version and platform (`<php>-<arch>`). It is a package of its own so that the image packages list image tags only.
+bake_cache_repository() {
+    [[ "$1" == */* ]] || return 1
+    printf '%s/buildcache\n' "${1%/*}"
+}

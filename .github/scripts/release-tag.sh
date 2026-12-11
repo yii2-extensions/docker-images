@@ -4,7 +4,9 @@
 #
 # Usage: .github/scripts/release-tag.sh
 #
-# Every signature is verified before the first tag moves. A tag is set with `imagetools create` from the list's digest,
+# Every signature is verified before the first tag moves, in the `signatures` package where release-sign.sh stored it
+# (release-policy.sh; COSIGN_REPOSITORY is set here, whatever the caller exports). A tag is set with `imagetools
+# create` from the list's digest,
 # which copies the list unchanged: the planned list must have that same digest before it is pushed, and every tag must
 # point to it after. Running it again (a re-run) sets the tags to the same digests.
 #
@@ -33,6 +35,9 @@ identity="$(release_identity "$GITHUB_REPOSITORY")"
 
 # First pass: every list must carry a valid signature before any tag moves.
 mapfile -t references < <(cut -d ' ' -f 1 <<<"$lists" | sort -u)
+COSIGN_REPOSITORY="$(release_signature_repository "${references[@]}")" ||
+    die "The manifest lists do not share one namespace; no tag was moved."
+export COSIGN_REPOSITORY
 for reference in "${references[@]}"; do
     "$cosign_bin" verify --certificate-identity-regexp "$identity" --certificate-oidc-issuer "$RELEASE_OIDC_ISSUER" \
         "$reference" >/dev/null || die "${reference} has no valid signature; no tag was moved."

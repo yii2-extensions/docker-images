@@ -14,8 +14,9 @@
 # predates them, is attested the same way. On GitHub Actions the provenance names the workflow run as its builder.
 #
 # Every target is built into or pushed to the image repository its bake file names (bake-targets.sh): one per flavor
-# since the flavors, IMAGE before. The registry build cache of the PHP version and platform stays in IMAGE, written by
-# the full target of that repository, whose stages hold every extension the flavors share.
+# since the flavors, IMAGE before. The registry build cache of the PHP version and platform lives in a package of its
+# own, `buildcache` next to IMAGE (bake-targets.sh), so that the image packages list image tags only; it is written by
+# the full target of IMAGE, whose stages hold every extension the flavors share.
 #
 # Building and pushing are retried, so a transient network failure (PECL, Debian mirrors, registries) does not fail
 # the job; BuildKit keeps the completed layers and runs a failed step again from a clean snapshot.
@@ -24,12 +25,14 @@
 #   BAKE_PHP            PHP version, as in the PHP_VERSION build arg (for example `8.5`).
 #   BAKE_PLATFORM       Target platform (for example `linux/arm64`).
 #   BAKE_CACHE_WRITE    `true` to export the registry build cache of the `full` image of IMAGE (build mode only).
+#   BAKE_CACHE_REPOSITORY
+#                       Repository of the registry build cache, default `buildcache` next to IMAGE.
 #   BAKE_LOAD           `true` to load the built images into the local Docker image store (build mode only).
 #   BAKE_METADATA_FILE  Metadata file to write (digest only).
 #   BAKE_ATTEMPTS       Attempts for the build or the push (digest), default 3.
 #   BAKE_RETRY_DELAY    Seconds before the first retry, doubled for each further retry, default 30.
-#   IMAGE               Repository of the registry build cache; also the image repository of a bake file from before
-#                       the flavors, which reads it, as the current one reads it for the apache repository.
+#   IMAGE               Repository of the apache images, whose `full` target writes the build cache; also the image
+#                       repository of a bake file from before the flavors, which reads it.
 #   NAMESPACE, VERSION, RELEASE, CREATED, REVISION are read by docker-bake.hcl itself.
 set -euo pipefail
 
@@ -69,7 +72,9 @@ bake_with_retry() {
 
 arch="${BAKE_PLATFORM#*/}"
 arch="${arch//\//-}"
-cache_ref="${IMAGE}:buildcache-${BAKE_PHP}-${arch}"
+cache_repository="${BAKE_CACHE_REPOSITORY:-$(bake_cache_repository "$IMAGE")}" ||
+    die "Cannot derive the build cache repository from IMAGE '${IMAGE}'; set BAKE_CACHE_REPOSITORY."
+cache_ref="${cache_repository}:${BAKE_PHP}-${arch}"
 
 bake_group="$mode"
 if [[ "$mode" == build ]]; then bake_group=image; fi
@@ -79,7 +84,7 @@ mapfile -t targets < <(jq -r --arg php "$BAKE_PHP" \
     '.target | to_entries[] | select(.value.args.PHP_VERSION == $php) | .key' <<<"$bake_json" | sort)
 [[ ${#targets[@]} -gt 0 ]] || die "No '${mode}' target for PHP ${BAKE_PHP}."
 
-# The full target of the cache repository holds every extension stage; another full target only when it has none.
+# The full target of IMAGE holds every extension stage; another full target only when it has none.
 full_target="$(jq -r --arg php "$BAKE_PHP" --arg cache "$IMAGE" "${BAKE_JQ_REPOSITORY}"'
     [.target | to_entries[] | select(.value.args.PHP_VERSION == $php and .value.args.BUILD_TYPE == "full")]
     | (map(select(.value | repository == $cache)) + .) | first | .key // empty

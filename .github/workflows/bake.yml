@@ -69,8 +69,9 @@ jobs:
 
       # `release` is the version of the release tag being built (also on the weekly rebuild, where `version` is empty),
       # for the OCI version label; empty for any other ref. `namespace` holds one image repository per flavor
-      # (docker-bake.hcl); `image` is the apache repository, which also holds the registry build cache and is the only
-      # repository of a bake file from before the flavors (a weekly rebuild of an older release).
+      # (docker-bake.hcl); `image` is the apache repository, the only repository of a bake file from before the flavors
+      # (a weekly rebuild of an older release); the registry build cache lives next to it, in the `buildcache` package
+      # (bake-build.sh).
       - name: Compute image metadata.
         id: meta
         working-directory: source

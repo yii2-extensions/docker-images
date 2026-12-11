@@ -81,7 +81,7 @@ jobs:
     permissions:
       contents: read
       id-token: write # OIDC token exchanged for the short-lived signing certificate.
-      packages: write # Store the signatures next to the images in GitHub Container Registry.
+      packages: write # Store the signatures in the `signatures` package of GitHub Container Registry.
 
     steps:
       - name: Checkout CI scripts.
@@ -115,7 +115,7 @@ jobs:
 
     permissions:
       contents: read
-      packages: write # Move the tags in GitHub Container Registry.
+      packages: write # Read the signatures and move the tags in GitHub Container Registry.
 
     steps:
       - name: Checkout CI scripts.
