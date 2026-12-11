@@ -5,7 +5,7 @@ All notable changes to this project will be documented in this file.
 The format is based on [Conventional Commits](https://www.conventionalcommits.org/en/v1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## v2.6.0 Under development
+## v2.6.0 December 10, 2026
 
 - feat: add `APP_BASE_DIR` and `APP_PUBLIC_DIR`, `/etc/entrypoint.d` hooks, a graceful stop, a 1s health start interval and namespaced labels.
 - feat: add the `fpm` and `cli` image flavors, built with `apache` from one Dockerfile that shares PHP, extensions and entrypoint.
@@ -36,7 +36,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - feat(skills): add an isolated Docker environment skill and document image setup, configuration, debugging and testing.
 
-## v2.0.0 October 6, 2026
+## v2.0.0 October 06, 2026
 
 - feat!: rebuild the images with `docker buildx bake`, ship them slimmer, and add `install-extensions`, smoke tests and a new Apache setup.
 
