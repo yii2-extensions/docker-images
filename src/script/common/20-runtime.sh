@@ -82,6 +82,31 @@ runtime_unwritable() {
     exit 1
 }
 
+# Exports YII2_PHP_ERROR_REPORTING, the number PHP_ERROR_REPORTING stands for, which the PHP-FPM pool passes to PHP.
+#
+# A pool file hands its values to PHP as they are written: the text `E_ALL & ~E_DEPRECATED` is not evaluated there and
+# PHP reads it as 0, so web requests would report no error at all. PHP evaluates the expression here instead; a value
+# that is not an expression of error constants, numbers (`-1` included) and the operators `& | ^ ~ ( )` stops the
+# startup.
+php_error_reporting_resolve() {
+    local expression="${PHP_ERROR_REPORTING:-E_ALL & ~E_DEPRECATED}" level
+
+    # PHP code: $argv is PHP's, not the shell's. A deprecated constant (E_STRICT from PHP 8.4) must not print its notice
+    # into the result, so nothing is displayed.
+    # shellcheck disable=SC2016
+    local code='echo eval("return (int) (" . $argv[1] . ");");'
+
+    if [[ ! "$expression" =~ ^[A-Z_0-9\ \&\|\^~\(\)-]+$ ]] \
+        || ! level="$(php -d display_errors=0 -r "$code" -- "$expression" 2>/dev/null)" \
+        || [[ ! "$level" =~ ^-?[0-9]+$ ]]; then
+        log ERROR "PHP_ERROR_REPORTING is not an error level: ${expression}"
+        log INFO "Remedy: use error constants, numbers and & | ^ ~ ( ), for example 'E_ALL & ~E_DEPRECATED' or -1"
+        exit 1
+    fi
+
+    export YII2_PHP_ERROR_REPORTING="$level"
+}
+
 # Creates the runtime directory tree of the flavor (YII2_RUN_SUBDIRS) for the running user; nothing when it has none.
 #
 # Root removes and recreates every directory it uses, owned by root and not writable by www-data, so nothing that root

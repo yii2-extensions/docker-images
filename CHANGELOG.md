@@ -9,6 +9,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - feat: add `APP_BASE_DIR` and `APP_PUBLIC_DIR`, `/etc/entrypoint.d` hooks, a graceful stop, a 1s health start interval and namespaced labels.
 - feat: add the `fpm` and `cli` image flavors, built with `apache` from one Dockerfile that shares PHP, extensions and entrypoint.
+- fix: report PHP errors in web requests; PHP-FPM read the `PHP_ERROR_REPORTING` expression as `0`, so none were logged.
 
 ## v2.5.0 November 30, 2026
 

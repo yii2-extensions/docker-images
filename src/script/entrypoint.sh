@@ -30,6 +30,7 @@ main() {
     # Application paths (APP_BASE_DIR, APP_PUBLIC_DIR), runtime state for the running user, application directories
     app_resolve_paths
     runtime_prepare
+    php_error_reporting_resolve
     setup_directories
 
     # Configuration of the flavor: Apache ports, defines, SSL certificates and health endpoints, or PHP-FPM settings

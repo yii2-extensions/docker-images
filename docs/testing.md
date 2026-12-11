@@ -237,6 +237,8 @@ Every test of this file applies to the `apache` flavor only; `fpm.bats` checks t
 | prod: serves requests without OPcache timestamp checks, with the tracing JIT and HTTPS-only session cookies | [Variants][]                                                          | `apache`, `fpm` |
 | dev and full: serve requests with OPcache revalidating every file and the JIT disabled                      | [Variants][]                                                          | `apache`, `fpm` |
 | reads and writes PNG, JPEG, WebP and GIF with Imagick, and ships without Ghostscript                        | [Extending the image][] (Ghostscript is not included)                 | all             |
+| reports the errors of PHP_ERROR_REPORTING in web requests, every level but deprecations by default          | [PHP][] (`PHP_ERROR_REPORTING`)                                       | `apache`, `fpm` |
+| applies a custom PHP_ERROR_REPORTING to web requests, and refuses a value that is not an error level        | [PHP][] (`PHP_ERROR_REPORTING`)                                       | `apache`, `fpm` |
 | applies PHP_MEMORY_LIMIT to web requests                                                                    | [Configuration][], [PHP][]                                            | `apache`, `fpm` |
 | blocks the shell functions of PHP_DISABLE_FUNCTIONS in web requests, not in the CLI                         | [PHP][]                                                               | `apache`, `fpm` |
 | applies a custom PHP_DISABLE_FUNCTIONS to web requests                                                      | [PHP][]                                                               | `apache`, `fpm` |
@@ -313,29 +315,29 @@ Every test of this file applies to every flavor.
 
 Every test of this file applies to the `fpm` flavor only.
 
-| Test                                                                                                                | Guarantee                                                                          |
-| ------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------- |
-| serves the application from /app/public to a web server in another container, through FastCGI on port 9000          | [Flavors][], [PHP-FPM behind nginx][]                                              |
-| passes YII_ENV and YII_DEBUG of the container to PHP                                                                | [PHP-FPM pool][] (`clear_env = no`)                                                |
-| reports healthy to Docker once PHP-FPM answers its ping page over FastCGI                                           | [Health checks][], [PHP-FPM health check][]                                        |
-| reports healthy to Docker within three seconds of answering, because it probes every second while starting          | [Health checks][] (start interval)                                                 |
-| fails the healthcheck, and says why, when PHP-FPM does not run                                                      | [PHP-FPM health check][]                                                           |
-| answers the ping page to FastCGI clients, and the status page only when ENABLE_FPM_STATUS is true                   | [PHP-FPM status][]                                                                 |
-| refuses to start when PHP_FPM_PING_PATH is empty or not an absolute URL path, and names the remedy                  | [PHP-FPM health check][]                                                           |
-| accepts a PHP_FPM_PING_PATH of up to 1024 characters for the health check, and refuses a longer one                 | [PHP-FPM health check][]                                                           |
-| runs PHP-FPM as www-data by default, and as any --user UID:GID, which needs no account in the image                 | [Users and privileges][]                                                           |
-| starts as root with --user root and runs the PHP-FPM workers as www-data                                            | [Users and privileges][]                                                           |
-| creates runtime/, public/assets/, public/uploads/ and vendor/ owned by the --user in a project bind-mounted at /app | [PHP-FPM behind nginx][], [Startup sequence][], [Composer][]                       |
-| hands runtime/ and public/assets/ to www-data in root mode                                                          | [Startup sequence][]                                                               |
-| serves an application moved with APP_BASE_DIR and a nested APP_PUBLIC_DIR, and prepares it there                    | [Application directory][]                                                          |
-| writes the request log of PHP-FPM to standard error, without the health check's requests                            | [PHP-FPM behind a web server][], [PHP-FPM pool][]                                  |
-| writes the PHP errors of web requests to standard error                                                             | [PHP][] (`PHP_ERROR_LOG`, `PHP_ERROR_REPORTING`); [known failure](#known-failures) |
-| runs the startup hooks of /etc/entrypoint.d without arguments before PHP-FPM starts                                 | [Startup hooks][]                                                                  |
-| declares SIGQUIT, on which PHP-FPM lets the requests in flight finish, as its stop signal                           | [Stopping][] (`fpm`)                                                               |
-| stops cleanly within the 10-second grace period of docker stop                                                      | [Stopping][] (`fpm`), README [Stopping](../README.md#stopping)                     |
-| lets a request in flight finish before it stops, within the grace period, in each privilege mode                    | [Stopping][] (`fpm`), README [Stopping](../README.md#stopping)                     |
-| stops within the grace period when a request outlasts PHP_FPM_PROCESS_CONTROL_TIMEOUT                               | [Stopping][] (`fpm`)                                                               |
-| refuses to start when PHP_FPM_PROCESS_CONTROL_TIMEOUT is not a number of seconds, and names the remedy              | [Stopping][] (`fpm`)                                                               |
+| Test                                                                                                                | Guarantee                                                      |
+| ------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------- |
+| serves the application from /app/public to a web server in another container, through FastCGI on port 9000          | [Flavors][], [PHP-FPM behind nginx][]                          |
+| passes YII_ENV and YII_DEBUG of the container to PHP                                                                | [PHP-FPM pool][] (`clear_env = no`)                            |
+| reports healthy to Docker once PHP-FPM answers its ping page over FastCGI                                           | [Health checks][], [PHP-FPM health check][]                    |
+| reports healthy to Docker within three seconds of answering, because it probes every second while starting          | [Health checks][] (start interval)                             |
+| fails the healthcheck, and says why, when PHP-FPM does not run                                                      | [PHP-FPM health check][]                                       |
+| answers the ping page to FastCGI clients, and the status page only when ENABLE_FPM_STATUS is true                   | [PHP-FPM status][]                                             |
+| refuses to start when PHP_FPM_PING_PATH is empty or not an absolute URL path, and names the remedy                  | [PHP-FPM health check][]                                       |
+| accepts a PHP_FPM_PING_PATH of up to 1024 characters for the health check, and refuses a longer one                 | [PHP-FPM health check][]                                       |
+| runs PHP-FPM as www-data by default, and as any --user UID:GID, which needs no account in the image                 | [Users and privileges][]                                       |
+| starts as root with --user root and runs the PHP-FPM workers as www-data                                            | [Users and privileges][]                                       |
+| creates runtime/, public/assets/, public/uploads/ and vendor/ owned by the --user in a project bind-mounted at /app | [PHP-FPM behind nginx][], [Startup sequence][], [Composer][]   |
+| hands runtime/ and public/assets/ to www-data in root mode                                                          | [Startup sequence][]                                           |
+| serves an application moved with APP_BASE_DIR and a nested APP_PUBLIC_DIR, and prepares it there                    | [Application directory][]                                      |
+| writes the request log of PHP-FPM to standard error, without the health check's requests                            | [PHP-FPM behind a web server][], [PHP-FPM pool][]              |
+| writes the PHP errors of web requests to standard error                                                             | [PHP][] (`PHP_ERROR_LOG`, `PHP_ERROR_REPORTING`)               |
+| runs the startup hooks of /etc/entrypoint.d without arguments before PHP-FPM starts                                 | [Startup hooks][]                                              |
+| declares SIGQUIT, on which PHP-FPM lets the requests in flight finish, as its stop signal                           | [Stopping][] (`fpm`)                                           |
+| stops cleanly within the 10-second grace period of docker stop                                                      | [Stopping][] (`fpm`), README [Stopping](../README.md#stopping) |
+| lets a request in flight finish before it stops, within the grace period, in each privilege mode                    | [Stopping][] (`fpm`), README [Stopping](../README.md#stopping) |
+| stops within the grace period when a request outlasts PHP_FPM_PROCESS_CONTROL_TIMEOUT                               | [Stopping][] (`fpm`)                                           |
+| refuses to start when PHP_FPM_PROCESS_CONTROL_TIMEOUT is not a number of seconds, and names the remedy              | [Stopping][] (`fpm`)                                           |
 
 #### `cli.bats`: the `cli` flavor and its commands
 
@@ -357,12 +359,8 @@ Every test of this file applies to the `cli` flavor only.
 
 ### Known failures
 
-A test that shows the image does not meet a documented behavior is marked with `known_failure` and listed here with what
-was observed, until the image is fixed.
-
-| Test                                                                 | Observed                                                                                                                                                                                                                                                                                                                                 |
-| -------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| writes the PHP errors of web requests to standard error (`fpm.bats`) | The pool sets `php_admin_value[error_reporting] = ${PHP_ERROR_REPORTING}`; PHP-FPM passes the text `E_ALL & ~E_DEPRECATED` to PHP unevaluated, which reads it as `0`, so `error_reporting()` is `0` in web requests and no error is logged. The `apache` flavor has the same pool and the same defect; it has no test of its own for it. |
+None at the moment. A test that shows the image does not meet a documented behavior is marked with `known_failure` and
+listed here with what was observed, until the image is fixed.
 
 ### Write a test
 
