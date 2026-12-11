@@ -76,7 +76,7 @@ jobs:
     name: Sign
     needs: publish
     runs-on: ubuntu-24.04
-    timeout-minutes: 15
+    timeout-minutes: 30 # One cosign call per list, each tried again after a failure.
 
     permissions:
       contents: read
