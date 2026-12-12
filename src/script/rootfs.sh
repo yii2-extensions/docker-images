@@ -6,8 +6,9 @@
 # Usage, as root in a RUN step that mounts this script and install-extensions.sh
 # (at /mnt/install-extensions):
 #   rootfs purge [package...]   purge the given build-only packages, Ghostscript,
-#                               the compiler toolchain and the PHP sources, and
-#                               record the PHP source the image was built from
+#                               the compiler toolchain and the PHP sources,
+#                               record the PHP source the image was built from,
+#                               and remove the caches and logs of the build
 #   rootfs verify               fail when the purge broke a binary, an extension
 #                               or PHP itself
 #
@@ -57,6 +58,13 @@ purge() {
         rm -f /usr/local/bin/phpdbg /usr/local/php/man/man1/phpdbg.1
         rm -rf /var/www/html/*
     fi
+
+    # Files that record when the build ran and that the image does not need: ldconfig's own cache of library times
+    # (the loader reads ld.so.cache; ldconfig writes this file again when it runs), the log of update-alternatives,
+    # and the font caches, which fontconfig would find stale anyway: it validates them against directory times, which
+    # the image exporter rewrites. Without them two builds of the same sources give the same root filesystem layer.
+    rm -f /var/cache/ldconfig/aux-cache /var/log/alternatives.log
+    rm -rf /var/cache/fontconfig/*
 }
 
 verify() {
@@ -76,8 +84,10 @@ verify() {
     bash "$INSTALL_EXTENSIONS" --verify
     [[ ! -e /usr/bin/apxs && ! -d /usr/include/apache2 ]] || die "The Apache SDK is left behind."
 
-    # Node.js tooling, when present, must run
+    # Node.js tooling, when present, must run. npm turns on Node's module compile cache, whose files differ from one
+    # build to the next; it is not written, so the image ships no /tmp/node-compile-cache (owned by root until now)
     if [[ -e /usr/local/bin/node ]]; then
+        export NODE_DISABLE_COMPILE_CACHE=1
         node --version
         npm --version
         npx --version

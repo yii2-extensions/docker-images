@@ -139,24 +139,26 @@ touched, apart from the build cache that the derived build leaves, as any build 
 
 In CI, the build workflow builds every PHP version on `linux/amd64` and `linux/arm64`, one job per version and
 architecture that builds the images of every flavor together (they share their extension stages), loads them on the
-runner and runs the suite against each flavor and variant; a failing test fails the build. The exception is an
-experimental PHP version, a release candidate whose `base` in `docker-bake.hcl` differs from its version (there is none
-at present): its jobs may fail without failing the workflow (`continue-on-error` in `bake.yml`) and its images are never
-published, so a passing workflow says nothing about its tests; read its jobs. A version with its own extension lists in
-`docker-bake.hcl`, such as PHP 8.6, is tested against those lists. Each run receives the flavor, PHP version and variant
-of its bake target, and the label tests compare them with the image's labels. The release workflow pushes each image by
-digest, into the package of its flavor, with its SBOM and provenance attestations, pulls that digest and runs the suite
-against it, and pushes manifest lists by digest only from the digests that passed; it fails when a planned or pushed
-manifest list holds any image or attestation other than those of the tested digests of its own target. It then signs
-those manifest lists (see [Verify an image](../README.md#verify-an-image)), storing the signatures in the `signatures`
-package, one list at a time, trying a failed signature again and skipping a list that an earlier run already signed, and
-only then moves the tags to them, so no tag points to an unsigned list. Before any tag moves, the tag job verifies every
-signature again without credentials, as a user does. GHCR creates a package private, so the first release that creates
-the `signatures` package fails there with nothing tagged: make the package public in its settings, then run the failed
-`Tag` job again. The registry build cache lives in the `buildcache` package, one tag per PHP version and architecture.
-Neither is an image: they are packages of their own so that the page of each image package lists image tags only.
-bats-core is checked out at a pinned commit; the scripts are `.github/scripts/bake-test.sh`,
-`.github/scripts/bake-merge.sh`, `.github/scripts/release-sign.sh` and `.github/scripts/release-tag.sh`.
+runner with their file times rewritten to `SOURCE_DATE_EPOCH` as a release pushes them (reproducible layers, see
+[Tags](../README.md#tags)), and runs the suite against each flavor and variant; a failing test fails the build. The
+exception is an experimental PHP version, a release candidate whose `base` in `docker-bake.hcl` differs from its version
+(there is none at present): its jobs may fail without failing the workflow (`continue-on-error` in `bake.yml`) and its
+images are never published, so a passing workflow says nothing about its tests; read its jobs. A version with its own
+extension lists in `docker-bake.hcl`, such as PHP 8.6, is tested against those lists. Each run receives the flavor, PHP
+version and variant of its bake target, and the label tests compare them with the image's labels. The release workflow
+pushes each image by digest, into the package of its flavor, with its SBOM and provenance attestations (a layer the
+registry already holds is not uploaded again), pulls that digest and runs the suite against it, and pushes manifest
+lists by digest only from the digests that passed; it fails when a planned or pushed manifest list holds any image or
+attestation other than those of the tested digests of its own target. It then signs those manifest lists (see
+[Verify an image](../README.md#verify-an-image)), storing the signatures in the `signatures` package, one list at a
+time, trying a failed signature again and skipping a list that an earlier run already signed, and only then moves the
+tags to them, so no tag points to an unsigned list. Before any tag moves, the tag job verifies every signature again
+without credentials, as a user does. GHCR creates a package private, so the first release that creates the `signatures`
+package fails there with nothing tagged: make the package public in its settings, then run the failed `Tag` job again.
+The registry build cache lives in the `buildcache` package, one tag per PHP version and architecture. Neither is an
+image: they are packages of their own so that the page of each image package lists image tags only. bats-core is checked
+out at a pinned commit; the scripts are `.github/scripts/bake-test.sh`, `.github/scripts/bake-merge.sh`,
+`.github/scripts/release-sign.sh` and `.github/scripts/release-tag.sh`.
 
 ### What each test checks
 
@@ -266,6 +268,7 @@ of `fpm` and `road-runner`.
 | dev and full: include Node.js 24 and npm                                                                    | [Variants][]                                                          | all             |
 | prod: ships without Node.js and npm                                                                         | [Variants][], [Upgrading from v1][]                                   | all             |
 | ships without a compiler toolchain or the PHP source                                                        | [Extending the image][]                                               | all             |
+| resolves the shared libraries of every program and extension it ships, through the image's loader cache     | Intended; the build checks the same before the image is exported      | all             |
 
 #### `responses.bats`: responses pass through as the application sends them
 

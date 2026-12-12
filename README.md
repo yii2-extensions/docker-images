@@ -86,6 +86,14 @@ docker buildx imagetools inspect ghcr.io/yii2-extensions/apache:8.5-debian-dev-v
 The release workflow publishes stable versions only. Locally generated Bake tags are not evidence that those images
 exist in the registry.
 
+Image layers are reproducible: two builds of the same sources from the same upstream images, Debian packages and
+extension releases give the same layers, so a rebuild whose content did not change uploads no layer again, and pulling a
+rolling tag after it moved downloads only the layers whose content changed (an update of a Debian package, of PHP or of
+an extension changes the root filesystem layer, which holds them all). For that, every file time in an image that is
+newer than a fixed date, `SOURCE_DATE_EPOCH` in `docker-bake.hcl` (2026-12-11), is set to that date, and the image's own
+creation time (`docker image inspect --format '{{.Created}}'`) is that date as well; the time of the build is the
+`org.opencontainers.image.created` label.
+
 ## Verify an image
 
 The release workflow signs every manifest list it publishes with
@@ -134,7 +142,9 @@ without a namespace, keep their values for compatibility; a future major release
 `io.github.yii2-extensions.*` keys instead. The `fpm`, `cli` and `road-runner` flavors carry the namespaced keys only.
 Images of v2.5.0 and earlier lack the `io.github.yii2-extensions.*` keys, and their rolling tags lack `version`; images
 built before the flavors lack `io.github.yii2-extensions.flavor` and are all `apache` images. The digest of the base
-image is recorded in the provenance attestation rather than in a label.
+image is recorded in the provenance attestation rather than in a label. The image's own creation time
+(`docker image inspect --format '{{.Created}}'`) is a fixed date (see [Tags](#tags)); the `created` label is the time of
+the build.
 
 ## Quick start
 
@@ -617,6 +627,16 @@ docker buildx bake --print image
 
 # Run the image contract tests against a local image (requires bats-core)
 bash tests/run.sh ghcr.io/yii2-extensions/fpm:8.5-debian-dev
+```
+
+`SOURCE_DATE_EPOCH` in `docker-bake.hcl` is the fixed time that makes the layers reproducible (see [Tags](#tags)); an
+environment variable of that name overrides it. Change it only on purpose: every layer of every image then changes, and
+the next release uploads all of them again. The `digest-*` targets rewrite the file times of the layers to it, and so
+does CI for the images it loads to test them; `--load` alone keeps the times of the build, so the layers of such an
+image differ from the published ones in file times only. To load the layers a release publishes, set the output instead:
+
+```bash
+docker buildx bake image-fpm-8-5-dev --set '*.output=type=docker,rewrite-timestamp=true'
 ```
 
 The [image contract tests](docs/testing.md#run-the-image-contract-tests) state the guarantees of this README and the
