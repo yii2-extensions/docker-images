@@ -205,3 +205,35 @@ variant_extensions() {
     run -127 run_in_image make --version
     run -1 run_in_image test -e /usr/src/php.tar.xz
 }
+
+@test "resolves the shared libraries of every program and extension it ships, through the image's loader cache" {
+    local script
+    # Prints each unresolved library and each file ldd could not inspect, then how many files it inspected. Scripts and
+    # statically linked programs have nothing to resolve. The build checks the same before the image is exported; this
+    # checks the exported image, with its own loader cache (the Oracle client is found through it).
+    script="$(
+        cat <<'SCRIPT'
+command -v ldd >/dev/null || { echo "ldd is missing from the image"; exit 2; }
+extension_dir="$(php -r 'echo ini_get("extension_dir");')"
+inspected=0
+while IFS= read -r file; do
+    if result="$(ldd "$file" 2>&1)"; then
+        inspected=$((inspected + 1))
+        sed -n "s|^[[:space:]]*\(.*not found\)|${file}: \1|p" <<<"$result"
+    elif [[ "$result" == *"not a dynamic executable"* || "$result" == *"statically linked"* ]]; then
+        :
+    else
+        echo "${file}: ldd failed: ${result}"
+    fi
+done < <(find /usr/local/bin /usr/local/sbin "$extension_dir" /usr/sbin/apache2 /usr/lib/apache2/modules \
+    /opt/microsoft /usr/lib/oracle -type f \( -perm /111 -o -name '*.so*' \) 2>/dev/null)
+echo "inspected ${inspected}"
+SCRIPT
+    )"
+
+    run -0 run_in_image bash -c "$script"
+
+    assert_equal "" "$(sed '$d' <<<"$output")" "Unresolved shared libraries, or files ldd could not inspect"
+    assert_contains "$(tail -n 1 <<<"$output")" "inspected "
+    assert_less_than 0 "${output##*inspected }" "Files inspected"
+}

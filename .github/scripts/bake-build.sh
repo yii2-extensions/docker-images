@@ -13,6 +13,10 @@
 # The attestation options are set here, not in docker-bake.hcl, so a release rebuilt from an older tag, whose bake file
 # predates them, is attested the same way. On GitHub Actions the provenance names the workflow run as its builder.
 #
+# Reproducible layers come from the release being built: its bake file passes SOURCE_DATE_EPOCH and its digest targets
+# rewrite the file times to it, which only means something with the Dockerfile and rootfs.sh of that release. A bake
+# file from before them builds and pushes as it always did.
+#
 # Every target is built into or pushed to the image repository its bake file names (bake-targets.sh): one per flavor
 # since the flavors, IMAGE before. The registry build cache of the PHP version and platform lives in a package of its
 # own, `buildcache` next to IMAGE (bake-targets.sh), so that the image packages list image tags only; it is written by
@@ -33,7 +37,7 @@
 #   BAKE_RETRY_DELAY    Seconds before the first retry, doubled for each further retry, default 30.
 #   IMAGE               Repository of the apache images, whose `full` target writes the build cache; also the image
 #                       repository of a bake file from before the flavors, which reads it.
-#   NAMESPACE, VERSION, RELEASE, CREATED, REVISION are read by docker-bake.hcl itself.
+#   NAMESPACE, VERSION, RELEASE, CREATED, REVISION, SOURCE_DATE_EPOCH are read by docker-bake.hcl itself.
 set -euo pipefail
 
 docker_bin="${DOCKER:-docker}"
@@ -98,10 +102,12 @@ done
 printf 'bake %s on %s (cache %s): %s\n' "$mode" "$BAKE_PLATFORM" "$cache_ref" "${targets[*]}"
 
 if [[ "$mode" == build ]]; then
-    # Load the images when bake-test.sh tests them next; otherwise keep only the build cache.
+    # Load the images when bake-test.sh tests them next; otherwise keep only the build cache. Loaded images get their
+    # file times rewritten like the digest targets of the bake file, so the tests see the layers a release publishes.
+    # Without SOURCE_DATE_EPOCH (a bake file from before it) the option changes nothing.
     output=type=cacheonly
     if [[ "${BAKE_LOAD:-false}" == true ]]; then
-        output=type=docker
+        output=type=docker,rewrite-timestamp=true
     fi
     # Attestations would need the containerd image store to be loaded, and these images are never published.
     build_args=("${args[@]}" --provenance=false --sbom=false)
@@ -122,6 +128,15 @@ fi
 
 : "${BAKE_METADATA_FILE:?BAKE_METADATA_FILE is required in digest mode}"
 mkdir -p "$(dirname "$BAKE_METADATA_FILE")"
+
+# jq condition on `docker buildx bake --print`: target $t passes SOURCE_DATE_EPOCH and asks its image output to rewrite
+# the file times to it (the output is an object in recent buildx versions, a CSV string in older ones).
+# shellcheck disable=SC2016 # a jq program
+readonly BAKE_JQ_REWRITES='
+    .target[$t] | (.args.SOURCE_DATE_EPOCH // "") != "" and any((.output // [])[];
+        if type == "object" then .["rewrite-timestamp"] == "true"
+        else split(",") | index("rewrite-timestamp=true") != null end)
+'
 provenance=mode=max
 if [[ -n "${GITHUB_RUN_ID:-}" ]]; then
     provenance+=",builder-id=${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID}/attempts/${GITHUB_RUN_ATTEMPT}"
@@ -141,4 +156,20 @@ for target in "${targets[@]}"; do
     esac
     repository="$(jq -r --arg t "$target" "${BAKE_JQ_REPOSITORY}"' .target[$t] | repository' <<<"$bake_json")"
     printf '%s %s@%s\n' "$target" "$repository" "$digest"
+
+    # BuildKit marks each layer whose file times it rewrote. When a rewrite fails it logs a warning in its own log and
+    # pushes the layer as built: the image is correct, but that layer is not reproducible and uploads again next time.
+    if jq -e --arg t "$target" "${BAKE_JQ_REWRITES}" <<<"$bake_json" >/dev/null; then
+        index="$("$docker_bin" buildx imagetools inspect --raw "${repository}@${digest}")" ||
+            die "${target}: cannot read ${repository}@${digest}."
+        image="$(jq -r 'first(.manifests[] | select(.platform.os != "unknown") | .digest)' <<<"$index")"
+        manifest="$("$docker_bin" buildx imagetools inspect --raw "${repository}@${image}")" ||
+            die "${target}: cannot read ${repository}@${image}."
+        kept="$(jq -r '[.layers | to_entries[] | select(.value.annotations["buildkit/rewritten-timestamp"] == null)
+            | .key + 1] | join(" ")' <<<"$manifest")"
+        if [[ -n "$kept" ]]; then
+            printf '::warning::%s: BuildKit did not rewrite the file times of layer(s) %s, which upload again.\n' \
+                "$target" "$kept"
+        fi
+    fi
 done

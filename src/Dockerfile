@@ -24,6 +24,11 @@
 # The fpm and cli images copy the same root filesystem stage, so when they are built together their first layer is
 # the same blob, which a host running both stores and pulls once. The road-runner image has its own, because it adds
 # the sockets extension.
+#
+# Reproducible layers: two builds of the same sources and upstream images give the same layers, so a registry stores
+# and a host pulls only the layers whose content changed. docker-bake.hcl passes the constant SOURCE_DATE_EPOCH, which
+# the stages that compile or install declare, and its digest targets rewrite the file times of every layer to it; the
+# linker writes no build ID, and src/script/rootfs.sh removes the caches and logs that record when the build ran.
 #==============================================================================
 
 ARG BUILD_TYPE=dev
@@ -62,6 +67,11 @@ SHELL ["/bin/bash", "-o", "pipefail", "-c"]
 # Build-time only settings, not persisted in the image environment
 ARG DEBIAN_FRONTEND=noninteractive
 
+# No GNU build ID in what the following stages link: the installer builds each PECL extension in a directory of a
+# random name, so the ID, computed over debug information that is stripped afterwards, would differ in every build.
+# Only the build stages carry this environment; the images start from php-env.
+ENV LDFLAGS="-Wl,--build-id=none"
+
 # Layer 01: Runtime packages; curl, openssl and ca-certificates are listed so the toolchain purge keeps them
 # The auto-installed package list is saved because the installer marks some of them, toolchain included, as manual
 RUN apt-get update && apt-get install -y --no-install-recommends \
@@ -83,6 +93,11 @@ FROM ext-base AS ext-prod
 ARG DEBIAN_FRONTEND=noninteractive
 ARG IPE_GD_WITHOUTAVIF=1
 
+# Build time that compilers and PECL write into what they build (build dates, registry files) instead of the clock:
+# the constant of docker-bake.hcl. Declared in every stage that compiles or installs, as a build argument reaches
+# only those; unset in a build without it, as before.
+ARG SOURCE_DATE_EPOCH
+
 # Extension list, default declared before the first stage
 ARG PHP_EXTENSIONS_PROD
 
@@ -97,6 +112,7 @@ FROM ext-prod AS ext-dev
 
 ARG DEBIAN_FRONTEND=noninteractive
 ARG PHP_EXTENSIONS_DEV
+ARG SOURCE_DATE_EPOCH
 
 # Layer 04: Development extensions
 # hadolint ignore=SC2086
@@ -115,6 +131,7 @@ FROM ext-dev AS ext-full
 
 ARG DEBIAN_FRONTEND=noninteractive
 ARG PHP_EXTENSIONS_FULL
+ARG SOURCE_DATE_EPOCH
 
 # Layer 06: Full extensions (Oracle Instant Client and Microsoft ODBC Driver 18 are installed by the installer)
 # hadolint ignore=SC2086
@@ -159,6 +176,7 @@ FROM ext-${BUILD_TYPE} AS road-runner-rootfs
 
 ARG BUILD_TYPE
 ARG DEBIAN_FRONTEND=noninteractive
+ARG SOURCE_DATE_EPOCH
 
 # Layer 07: sockets, which the Composer packages of a RoadRunner worker require (roadrunner/goridge and
 # roadrunner/worker); built here only, so the other flavors do not load it
@@ -190,6 +208,10 @@ RUN install -d -o www-data -g www-data /var/www/.composer /var/www/.composer/cac
 FROM ext-${BUILD_TYPE} AS apache-packages
 
 ARG DEBIAN_FRONTEND=noninteractive
+
+# With it, Python compiles the byte code of supervisor and its own library validated by a hash of the source instead
+# of its time, which the image exporter rewrites
+ARG SOURCE_DATE_EPOCH
 
 # Layer 07: Apache, its SDK and supervisor, resolved together so the JSON log module is compiled against the runtime
 # Apache; the SDK is purged in apache-rootfs (gcc and libc6-dev are the upstream toolchain, kept until then)

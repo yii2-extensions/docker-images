@@ -53,6 +53,17 @@ variable "REVISION" {
   default = ""
 }
 
+# Reproducible layers: the time (seconds since 1970, here 2026-12-11T00:00:00Z) that every build writes instead of the
+# clock: the "created" time of the image configuration (the "created" label keeps the real time), the build dates the
+# extension stages compile in, and, by the digest targets, every file time newer than it. With it, two builds of the
+# same sources and upstream images give the same layers, so a release or weekly rebuild uploads only the layers whose
+# content changed. A constant on purpose: a time taken from the commit would change every layer at every commit.
+# Change it only on purpose: every layer of every image changes, so the next release uploads them all again and the
+# extension stages build without cache once. An environment variable of the same name overrides it.
+variable "SOURCE_DATE_EPOCH" {
+  default = "1796947200"
+}
+
 # Image flavors, each a Dockerfile target and an image repository: Apache in front of PHP-FPM, PHP-FPM alone, the PHP
 # command line, and RoadRunner. Their titles, descriptions and io.github.yii2-extensions.flavor labels live in the
 # Dockerfile.
@@ -139,16 +150,23 @@ function "image_tags" {
   )
 }
 
-# Output of an image pushed by digest only, into the repository of its flavor.
+# Output of an image pushed by digest only, into the repository of its flavor, with the file times of every layer
+# rewritten to SOURCE_DATE_EPOCH where they are newer.
 function "digest_output" {
   params = [flavor]
-  result = ["type=image,name=${repository(flavor)},push-by-digest=true,name-canonical=true,push=true"]
+  result = [join(",", [
+    "type=image,name=${repository(flavor)},push-by-digest=true,name-canonical=true,push=true",
+    "rewrite-timestamp=true",
+  ])]
 }
 
 # Build settings shared by every target.
 target "_common" {
   context    = "."
   dockerfile = "src/Dockerfile"
+  args = {
+    SOURCE_DATE_EPOCH = SOURCE_DATE_EPOCH
+  }
   labels = {
     for key, value in {
       "org.opencontainers.image.created"  = CREATED
