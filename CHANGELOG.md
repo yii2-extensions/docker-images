@@ -5,6 +5,8 @@ All notable changes to this project will be documented in this file.
 The format is based on [Conventional Commits](https://www.conventionalcommits.org/en/v1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## v2.9.0 Under development
+
 ## v2.8.0 December 13, 2026
 
 - feat: add the `road-runner` image flavor: RoadRunner `3.4.0` with PHP workers and `sockets`, configured by variables its `.rr.yaml` reads.
