@@ -17,10 +17,10 @@ version: "3"
 rpc:
   listen: "${ROADRUNNER_RPC_ADDRESS}"
 
-# The workers: the application's entry script, which runs the RoadRunner worker loop. The leading ./ keeps a public
-# directory whose name starts with a hyphen from being read as an option of php.
+# The workers: the application's entry script, which runs the RoadRunner worker loop. -f names the script, so php reads
+# a public directory whose name starts with a hyphen as a path, not as an option.
 server:
-  command: "php ./${APP_PUBLIC_DIR}/index.php"
+  command: "php -f ${APP_PUBLIC_DIR}/index.php"
   relay: pipes
 
 http:

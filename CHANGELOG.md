@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## v2.9.0 Under development
 
+- feat: bound the stop of the `road-runner` flavor at `ROADRUNNER_STOP_TIMEOUT`, cutting requests still running and exiting with `143`.
+
 ## v2.8.0 December 13, 2026
 
 - feat: add the `road-runner` image flavor: RoadRunner `3.4.0` with PHP workers and `sockets`, configured by variables its `.rr.yaml` reads.

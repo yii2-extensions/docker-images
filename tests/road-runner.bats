@@ -69,7 +69,7 @@ recommended_config() {
         'rpc:' \
         '  listen: "${ROADRUNNER_RPC_ADDRESS}"' \
         'server:' \
-        '  command: "php ./${APP_PUBLIC_DIR}/index.php"' \
+        '  command: "php -f ${APP_PUBLIC_DIR}/index.php"' \
         '  relay: pipes' \
         "  env:" \
         "    FIXTURE_CONFIG: $1" \
@@ -90,10 +90,11 @@ recommended_config() {
         '  level: info'
 }
 
-# Prints "<program> <uid>" for tini, RoadRunner and its PHP workers in APP, one line per distinct pair, sorted.
-# Processes that Docker starts for the healthcheck or `docker exec` are left out.
+# Prints "<program> <uid>" for tini, yii2-roadrunner, RoadRunner and its PHP workers in APP, one line per distinct pair,
+# sorted. Processes that Docker starts for the healthcheck or `docker exec` are left out.
 server_users() {
-    docker top "$APP" -o pid,uid,comm | awk 'NR > 1 && $3 ~ /^(tini|rr|php)$/ { print $3, $2 }' | sort -u
+    docker top "$APP" -o pid,uid,comm | awk 'NR > 1 && $3 ~ /^(tini|yii2-roadrunner|rr|php)$/ { print $3, $2 }' |
+        sort -u
 }
 
 # Prints what APP wrote to standard error.
@@ -242,7 +243,7 @@ wait_for_stderr() {
     # From now on a new worker fails at boot; end the running ones, which RoadRunner then tries to replace
     docker exec "$APP" bash -c 'touch /tmp/fixture-worker-fails
         for process in /proc/[0-9]*; do
-            if [[ "$(tr "\0" " " <"${process}/cmdline" 2>/dev/null)" == "php ./public/index.php"* ]]; then
+            if [[ "$(tr "\0" " " <"${process}/cmdline" 2>/dev/null)" == "php -f public/index.php"* ]]; then
                 kill -KILL "${process#/proc/}"
             fi
         done'
@@ -274,11 +275,12 @@ wait_for_stderr() {
     prepare_worker_app
 
     start_container --volume "${APP_DIR}:/app:ro,Z" SKIP_COMPOSER_INSTALL=true
-    assert_equal "$(lines 'php 33' 'rr 33' 'tini 33')" "$(server_users)"
+    assert_equal "$(lines 'php 33' 'rr 33' 'tini 33' 'yii2-roadrunner 33')" "$(server_users)"
 
     start_container --user "${OTHER_UID}:${OTHER_UID}" --volume "${APP_DIR}:/app:ro,Z" SKIP_COMPOSER_INSTALL=true
     run -2 docker exec "$APP" getent passwd "$OTHER_UID"
-    assert_equal "$(lines "php ${OTHER_UID}" "rr ${OTHER_UID}" "tini ${OTHER_UID}")" "$(server_users)"
+    assert_equal "$(lines "php ${OTHER_UID}" "rr ${OTHER_UID}" "tini ${OTHER_UID}" "yii2-roadrunner ${OTHER_UID}")" \
+        "$(server_users)"
 }
 
 @test "starts as root with --user root and runs RoadRunner and its workers as www-data" {
@@ -286,7 +288,7 @@ wait_for_stderr() {
 
     start_container --user root --volume "${APP_DIR}:/app:ro,Z" SKIP_COMPOSER_INSTALL=true
 
-    assert_equal "$(lines 'php 33' 'rr 33' 'tini 0')" "$(server_users)"
+    assert_equal "$(lines 'php 33' 'rr 33' 'tini 0' 'yii2-roadrunner 33')" "$(server_users)"
     assert_json "$(http_get /site/index)" '.uid == 33'
 }
 
@@ -376,9 +378,9 @@ wait_for_stderr() {
 @test "keeps the defaults of its variables when they are removed from the container environment" {
     # `--env NAME` without a value removes an image variable when NAME is not set where docker runs
     unset ROADRUNNER_HTTP_ADDRESS ROADRUNNER_STATUS_ADDRESS ROADRUNNER_RPC_ADDRESS ROADRUNNER_GRACE_PERIOD \
-        ROADRUNNER_LOG_MODE HEALTHCHECK_PATH
+        ROADRUNNER_STOP_TIMEOUT ROADRUNNER_LOG_MODE HEALTHCHECK_PATH
     start_worker_app --env ROADRUNNER_HTTP_ADDRESS --env ROADRUNNER_STATUS_ADDRESS --env ROADRUNNER_RPC_ADDRESS \
-        --env ROADRUNNER_GRACE_PERIOD --env ROADRUNNER_LOG_MODE --env HEALTHCHECK_PATH
+        --env ROADRUNNER_GRACE_PERIOD --env ROADRUNNER_STOP_TIMEOUT --env ROADRUNNER_LOG_MODE --env HEALTHCHECK_PATH
 
     # the HTTP server on port 8080, which the test publishes, and each other default by what it leaves behind
     assert_json "$(http_get /site/index)" '.fixture == "ok"'
@@ -387,6 +389,7 @@ wait_for_stderr() {
     assert_contains "$log" '${ROADRUNNER_HTTP_ADDRESS} (0.0.0.0:8080)'
     assert_contains "$log" '${ROADRUNNER_STATUS_ADDRESS} (127.0.0.1:2114)'
     assert_contains "$log" '${ROADRUNNER_GRACE_PERIOD} (5)'
+    assert_contains "$log" 'requests in flight get up to 7 seconds (ROADRUNNER_STOP_TIMEOUT)'
     assert_contains "$log" 'asks the status plugin for /health?plugin=http'
     assert_contains "$log" '"logger":'
     run docker exec "$APP" bash -c '(exec 3<>/dev/tcp/127.0.0.1/2114) 2>/dev/null && echo open || echo closed'
@@ -420,6 +423,40 @@ wait_for_stderr() {
         assert_contains "$output" "HEALTHCHECK_PATH must be an absolute URL path with an optional query"
         assert_contains "$output" "Remedy:"
     done
+}
+
+@test "bounds a stop at ROADRUNNER_GRACE_PERIOD plus two seconds unless ROADRUNNER_STOP_TIMEOUT says otherwise" {
+    prepare_worker_app
+
+    run -0 run_app ROADRUNNER_GRACE_PERIOD=20 -- true
+    assert_contains "$output" "requests in flight get up to 22 seconds (ROADRUNNER_STOP_TIMEOUT)"
+
+    run -0 run_app ROADRUNNER_STOP_TIMEOUT= -- true
+    assert_contains "$output" "requests in flight get up to 7 seconds (ROADRUNNER_STOP_TIMEOUT)"
+
+    run -0 run_app ROADRUNNER_GRACE_PERIOD=20 ROADRUNNER_STOP_TIMEOUT=20 -- true
+    assert_contains "$output" "requests in flight get up to 20 seconds (ROADRUNNER_STOP_TIMEOUT)"
+
+    run -0 run_app ROADRUNNER_STOP_TIMEOUT=0 -- true
+    assert_contains "$output" "RoadRunner waits for the requests in flight however long they take"
+}
+
+@test "refuses a ROADRUNNER_STOP_TIMEOUT that is not a number of seconds or shorter than ROADRUNNER_GRACE_PERIOD" {
+    prepare_worker_app
+
+    run -1 run_app ROADRUNNER_STOP_TIMEOUT=8s
+    assert_contains "$output" "ROADRUNNER_STOP_TIMEOUT must be a number of seconds (got '8s')"
+    assert_contains "$output" "Remedy:"
+
+    run -1 run_app ROADRUNNER_GRACE_PERIOD=6 ROADRUNNER_STOP_TIMEOUT=5
+    assert_contains "$output" "ROADRUNNER_STOP_TIMEOUT (5) must not be shorter than ROADRUNNER_GRACE_PERIOD (6)"
+    assert_contains "$output" "Remedy:"
+}
+
+@test "derives the bound of the stop from the longest grace period it accepts" {
+    start_worker_app ROADRUNNER_GRACE_PERIOD=9999
+
+    assert_contains "$(container_stderr)" "requests in flight get up to 10001 seconds"
 }
 
 @test "runs the startup hooks of /etc/entrypoint.d without arguments before RoadRunner starts" {
@@ -471,13 +508,69 @@ wait_for_stderr() {
     done
 }
 
-@test "lets a request that outlasts ROADRUNNER_GRACE_PERIOD finish, then exits with 1, within the grace period" {
+@test "lets a request that outlasts ROADRUNNER_GRACE_PERIOD, not ROADRUNNER_STOP_TIMEOUT, finish, then exits with 1" {
+    # A stop may take three seconds: the grace period plus two
     start_worker_app ROADRUNNER_GRACE_PERIOD=1
 
-    # Four seconds of computing: RoadRunner does not end a running request when its grace period expires
-    stop_during_slow_request 4 busy
+    # Two seconds of computing: RoadRunner does not end a running request when its grace period expires
+    stop_during_slow_request 2 busy
 
-    assert_json "$REQUEST_BODY" '.fixture == "ok" and .slept == 4'
+    assert_json "$REQUEST_BODY" '.fixture == "ok" and .slept == 2'
     assert_equal 1 "$STOP_EXIT_CODE" "Exit code after docker stop"
     assert_less_than "$STOP_SECONDS" 10 "Seconds docker stop took"
+}
+
+@test "cuts a request that outlasts ROADRUNNER_STOP_TIMEOUT, says so and exits with 143, in each privilege mode" {
+    prepare_worker_app
+
+    # The image's own user www-data (no --user), any user id, and root
+    local user
+    for user in "" "${OTHER_UID}:${OTHER_UID}" root; do
+        start_container ${user:+--user "$user"} --volume "${APP_DIR}:/app:ro,Z" SKIP_COMPOSER_INSTALL=true
+
+        # Twenty seconds of computing, the worst case: no signal cuts it short, and it outlasts the seven seconds a stop
+        # may take by default
+        stop_during_slow_request 20 busy
+
+        assert_equal "" "$REQUEST_BODY" "Answer to the cut request as ${user:-www-data}"
+        assert_equal 143 "$STOP_EXIT_CODE" "Exit code after docker stop as ${user:-www-data}"
+        assert_less_than 6 "$STOP_SECONDS" "Seconds docker stop took as ${user:-www-data}"
+        assert_less_than "$STOP_SECONDS" 10 "Seconds docker stop took as ${user:-www-data}"
+        assert_contains "$(container_stderr)" \
+            "RoadRunner was still running 7 seconds after the stop signal (ROADRUNNER_STOP_TIMEOUT)"
+    done
+}
+
+@test "waits for a running request however long it takes with ROADRUNNER_STOP_TIMEOUT=0, until docker stop kills it" {
+    prepare_worker_app
+    start_container --volume "${APP_DIR}:/app:ro,Z" SKIP_COMPOSER_INSTALL=true ROADRUNNER_STOP_TIMEOUT=0
+
+    # Twenty seconds of computing, longer than the 10-second grace period of docker stop
+    stop_during_slow_request 20 busy
+
+    assert_equal "" "$REQUEST_BODY" "Answer to the request the runtime killed"
+    assert_equal 137 "$STOP_EXIT_CODE" "Exit code after docker stop"
+}
+
+@test "runs a one-off command under tini, without the stop bound of RoadRunner, so SIGTERM ends it at once" {
+    new_container
+    docker run --detach --pull never --name "$CONTAINER" --label "image-contract.run=${CONTRACT_RUN_ID}" \
+        "$IMAGE" sleep 60 >/dev/null
+
+    # The entrypoint prepares the container first, then runs the command under tini
+    local deadline=$((SECONDS + 10))
+    until [[ "$(docker top "$CONTAINER" -o pid,comm | awk 'NR > 1 { print $2 }' | sort)" == "$(lines sleep tini)" ]]; do
+        if ((SECONDS >= deadline)); then
+            printf 'Not running sleep under tini alone within 10 seconds:\n%s\n' "$(docker top "$CONTAINER")" >&2
+            return 1
+        fi
+        sleep 0.25
+    done
+
+    local started=$SECONDS
+    docker stop "$CONTAINER" >/dev/null
+    local took=$((SECONDS - started))
+
+    assert_equal 143 "$(docker inspect --format '{{.State.ExitCode}}' "$CONTAINER")" "Exit code after docker stop"
+    assert_less_than "$took" 3 "Seconds docker stop took"
 }

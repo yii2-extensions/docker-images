@@ -573,11 +573,13 @@ COPY src/etc/php/${BUILD_TYPE}.ini /usr/local/etc/php/conf.d/99-app.ini
 COPY src/flavor/road-runner/php/zz-road-runner.ini /usr/local/etc/php/conf.d/zz-road-runner.ini
 COPY src/flavor/road-runner/rr.yaml /etc/rr.yaml
 
-# Layer 04: Entrypoint with its library, healthcheck command and extension installer
+# Layer 04: Entrypoint with its library, healthcheck command and extension installer, then the script that runs
+# RoadRunner and bounds its stop (ROADRUNNER_STOP_TIMEOUT, which defaults to ROADRUNNER_GRACE_PERIOD plus two)
 COPY src/script/common/ src/flavor/road-runner/common/ /usr/local/lib/yii2-docker/common/
 COPY --chmod=0755 src/script/entrypoint.sh /usr/local/bin/entrypoint
 COPY --chmod=0755 src/flavor/road-runner/healthcheck.php /usr/local/bin/healthcheck
 COPY --chmod=0755 src/script/install-extensions.sh /usr/local/bin/install-extensions
+COPY --chmod=0755 src/flavor/road-runner/roadrunner.sh /usr/local/lib/yii2-docker/yii2-roadrunner
 
 LABEL io.github.yii2-extensions.flavor="road-runner" \
     io.github.yii2-extensions.roadrunner.version="${ROADRUNNER_VERSION}" \
@@ -600,8 +602,9 @@ EXPOSE 8080
 HEALTHCHECK --interval=30s --timeout=5s --start-period=40s --start-interval=1s --retries=3 CMD ["healthcheck"]
 
 # tini, the container's main process, passes SIGTERM on to RoadRunner, which stops gracefully: it lets the requests in
-# flight finish, within Docker's default 10-second grace period when they end in time, and exits with 1 when its
-# plugins have not stopped within ROADRUNNER_GRACE_PERIOD seconds. A command given to docker run gets SIGTERM itself.
+# flight finish and exits with 0, or with 1 when they outlast ROADRUNNER_GRACE_PERIOD. A request still running after
+# ROADRUNNER_STOP_TIMEOUT seconds is cut and the container exits with 143, within Docker's default 10-second grace
+# period. A command given to docker run gets SIGTERM itself.
 STOPSIGNAL SIGTERM
 
 ENTRYPOINT ["entrypoint"]
