@@ -85,12 +85,22 @@ rr "$@" &
 rr_pid=$!
 
 # wait returns the status of RoadRunner, also when it had already exited. A trapped signal interrupts it with a status
-# above 128 while RoadRunner still runs: wait again.
+# above 128: while RoadRunner still runs, wait again. When RoadRunner is gone by then, that status is either its own (a
+# signal ended it) or the interruption's, RoadRunner having exited right after it: bash remembers the status of a child,
+# so one more wait gives the real one (127 from a bash that forgets a status once collected: keep the first).
 while :; do
     wait "$rr_pid"
     status=$?
-    if ((status > 128)) && kill -0 "$rr_pid" 2>/dev/null; then
+    if ((status <= 128)); then
+        break
+    fi
+    if kill -0 "$rr_pid" 2>/dev/null; then
         continue
+    fi
+    wait "$rr_pid" 2>/dev/null
+    remembered=$?
+    if ((remembered != 127)); then
+        status=$remembered
     fi
     break
 done
