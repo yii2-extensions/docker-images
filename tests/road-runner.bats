@@ -453,6 +453,12 @@ wait_for_stderr() {
     assert_contains "$output" "Remedy:"
 }
 
+@test "derives the bound of the stop from the longest grace period it accepts" {
+    start_worker_app ROADRUNNER_GRACE_PERIOD=9999
+
+    assert_contains "$(container_stderr)" "requests in flight get up to 10001 seconds"
+}
+
 @test "runs the startup hooks of /etc/entrypoint.d without arguments before RoadRunner starts" {
     local hooks="${BATS_TEST_TMPDIR}/hooks"
     mkdir -p "$hooks"

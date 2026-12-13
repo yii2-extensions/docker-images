@@ -413,6 +413,7 @@ Every test of this file applies to the `road-runner` flavor only.
 | refuses an invalid address, grace period, log mode or HEALTHCHECK_PATH at startup, and names the remedy       | [RoadRunner][]                                                         |
 | bounds a stop at ROADRUNNER_GRACE_PERIOD plus two seconds unless ROADRUNNER_STOP_TIMEOUT says otherwise       | [RoadRunner][], [Stopping][] (`road-runner`)                           |
 | refuses a ROADRUNNER_STOP_TIMEOUT that is not a number of seconds or shorter than ROADRUNNER_GRACE_PERIOD     | [RoadRunner][], [Stopping][] (`road-runner`)                           |
+| derives the bound of the stop from the longest grace period it accepts                                        | [Stopping][] (`road-runner`)                                           |
 | runs the startup hooks of /etc/entrypoint.d without arguments before RoadRunner starts                        | [Startup hooks][]                                                      |
 | runs RoadRunner under tini, declares SIGTERM as its stop signal and probes its health every second at start   | [Stopping][] (`road-runner`), [Health checks][]                        |
 | stops cleanly within the 10-second grace period of docker stop                                                | [Stopping][] (`road-runner`), README [Stopping](../README.md#stopping) |

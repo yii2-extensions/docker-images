@@ -121,7 +121,8 @@ flavor_configure() {
     # period, which the requests that end in time get in full
     local default_stop_timeout=$((ROADRUNNER_GRACE_PERIOD + ROADRUNNER_DEFAULT_STOP_MARGIN))
     export ROADRUNNER_STOP_TIMEOUT="${ROADRUNNER_STOP_TIMEOUT:-$default_stop_timeout}"
-    if [[ ! "$ROADRUNNER_STOP_TIMEOUT" =~ ^[0-9]{1,4}$ ]]; then
+    # One digit more than the grace period may have, for the default of the longest one
+    if [[ ! "$ROADRUNNER_STOP_TIMEOUT" =~ ^[0-9]{1,5}$ ]]; then
         log ERROR "ROADRUNNER_STOP_TIMEOUT must be a number of seconds (got '${ROADRUNNER_STOP_TIMEOUT}')"
         log INFO "Remedy: unset it for ${default_stop_timeout} (ROADRUNNER_GRACE_PERIOD plus" \
             "${ROADRUNNER_DEFAULT_STOP_MARGIN}), or set the seconds a stop may take before the requests still running" \

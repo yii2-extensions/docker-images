@@ -31,27 +31,43 @@ source /usr/local/lib/yii2-docker/common/10-log.sh
 readonly STATUS_STOPPED=143
 
 rr_pid=""
-# Process that counts ROADRUNNER_STOP_TIMEOUT down from the first stop signal; "expired" once it has run out
+# Watchdog that tells this script when ROADRUNNER_STOP_TIMEOUT seconds have passed since the first stop signal
 timer=""
-signalled=false
+expired=false
 
-# Passes a stop signal on to RoadRunner and starts the countdown at the first one; a second stop signal, from tini or
-# from the end of the countdown, makes RoadRunner exit at once. Before RoadRunner runs, the script ends instead.
+# Passes a stop signal on to RoadRunner and starts the watchdog at the first one; a second stop signal, from tini or
+# from the watchdog, makes RoadRunner exit at once. Before RoadRunner runs, the script ends instead.
 stop() {
-    signalled=true
     if [[ -z "$rr_pid" ]]; then
         exit "$STATUS_STOPPED"
     fi
     kill "-$1" "$rr_pid" 2>/dev/null || true
     if [[ -z "$timer" ]] && ((ROADRUNNER_STOP_TIMEOUT > 0)); then
-        sleep "$ROADRUNNER_STOP_TIMEOUT" &
+        # A process of its own, which signals this script whatever it is waiting for at that moment; ended early, it
+        # takes its sleep with it
+        (
+            trap 'kill "$sleeper" 2>/dev/null; exit 0' TERM
+            sleep "$ROADRUNNER_STOP_TIMEOUT" &
+            sleeper=$!
+            wait "$sleeper" && kill -ALRM "$$"
+        ) &
         timer=$!
     fi
 }
 
+# The watchdog ran out while RoadRunner still runs: end it, which cuts the requests in flight.
+expire() {
+    if [[ "$expired" == true || -z "$rr_pid" ]] || ! kill -0 "$rr_pid" 2>/dev/null; then
+        return
+    fi
+    expired=true
+    log WARNING "RoadRunner was still running ${ROADRUNNER_STOP_TIMEOUT} seconds after the stop signal" \
+        "(ROADRUNNER_STOP_TIMEOUT): ending it, which cuts the requests still in flight"
+    kill -TERM "$rr_pid" 2>/dev/null || true
+}
+
 # Passes another signal on to RoadRunner, which reacts to it as it would without this script.
 forward() {
-    signalled=true
     if [[ -n "$rr_pid" ]]; then
         kill "-$1" "$rr_pid" 2>/dev/null || true
     fi
@@ -59,6 +75,7 @@ forward() {
 
 trap 'stop TERM' TERM
 trap 'stop INT' INT
+trap 'expire' ALRM
 trap 'forward HUP' HUP
 trap 'forward QUIT' QUIT
 trap 'forward USR1' USR1
@@ -67,36 +84,23 @@ trap 'forward USR2' USR2
 rr "$@" &
 rr_pid=$!
 
-# A trapped signal interrupts wait with a status above 128 and leaves "finished" unset: wait again. The countdown ending
-# before RoadRunner means it still runs: end it, and wait for its status.
+# wait returns the status of RoadRunner, also when it had already exited. A trapped signal interrupts it with a status
+# above 128 while RoadRunner still runs: wait again.
 while :; do
-    signalled=false
-    if [[ "$timer" =~ ^[0-9]+$ ]]; then
-        wait -n -p finished "$rr_pid" "$timer"
-    else
-        wait -n -p finished "$rr_pid"
-    fi
+    wait "$rr_pid"
     status=$?
-    finished="${finished-}"
-    if [[ -n "$finished" && "$finished" == "$timer" ]]; then
-        timer=expired
-        log WARNING "RoadRunner was still running ${ROADRUNNER_STOP_TIMEOUT} seconds after the stop signal" \
-            "(ROADRUNNER_STOP_TIMEOUT): ending it, which cuts the requests still in flight"
-        kill -TERM "$rr_pid" 2>/dev/null || true
-        continue
-    fi
-    if [[ -z "$finished" && "$signalled" == true ]]; then
+    if ((status > 128)) && kill -0 "$rr_pid" 2>/dev/null; then
         continue
     fi
     break
 done
 
-if [[ "$timer" =~ ^[0-9]+$ ]]; then
+if [[ -n "$timer" ]]; then
     kill "$timer" 2>/dev/null || true
 fi
 
 # RoadRunner reports 1 when it was forced to exit, the status of a stop that outlasted its grace period
-if [[ "$timer" == expired ]] && ((status == 1)); then
+if [[ "$expired" == true ]] && ((status == 1)); then
     exit "$STATUS_STOPPED"
 fi
 
