@@ -111,8 +111,8 @@ bash tests/run.sh ghcr.io/yii2-extensions/apache:8.5-debian-dev --filter 'HTTP/2
 
 A published image works the same way once pulled, for example `ghcr.io/yii2-extensions/apache:8.5-debian-prod`. The
 flavor, the variant and the PHP version come from the image labels; `tests/run.sh` documents the variables that override
-them. A run takes four to seven minutes per `apache` image, about four per `fpm` image, two per `cli` image and three to
-five per `road-runner` image. The test in `extending.bats` that builds a derived image downloads Debian packages and the
+them. A run takes four to seven minutes per `apache` image, about four per `fpm` image, two per `cli` image and four to
+six per `road-runner` image. The test in `extending.bats` that builds a derived image downloads Debian packages and the
 PHP source, so it needs network access.
 
 The tests of an `fpm` image put a web tier in front of it: the helpers start the image on a network of their own and an
@@ -411,11 +411,16 @@ Every test of this file applies to the `road-runner` flavor only.
 | serves its RPC on port 6001 of the loopback address and logs JSON lines, the defaults of its variables        | [RoadRunner][]                                                         |
 | serves its RPC where ROADRUNNER_RPC_ADDRESS says and logs in the mode ROADRUNNER_LOG_MODE names               | [RoadRunner][]                                                         |
 | refuses an invalid address, grace period, log mode or HEALTHCHECK_PATH at startup, and names the remedy       | [RoadRunner][]                                                         |
+| bounds a stop at ROADRUNNER_GRACE_PERIOD plus two seconds unless ROADRUNNER_STOP_TIMEOUT says otherwise       | [RoadRunner][], [Stopping][] (`road-runner`)                           |
+| refuses a ROADRUNNER_STOP_TIMEOUT that is not a number of seconds or shorter than ROADRUNNER_GRACE_PERIOD     | [RoadRunner][], [Stopping][] (`road-runner`)                           |
 | runs the startup hooks of /etc/entrypoint.d without arguments before RoadRunner starts                        | [Startup hooks][]                                                      |
 | runs RoadRunner under tini, declares SIGTERM as its stop signal and probes its health every second at start   | [Stopping][] (`road-runner`), [Health checks][]                        |
 | stops cleanly within the 10-second grace period of docker stop                                                | [Stopping][] (`road-runner`), README [Stopping](../README.md#stopping) |
 | lets a request in flight finish before it stops, within the grace period, in each privilege mode              | [Stopping][] (`road-runner`), README [Stopping](../README.md#stopping) |
-| lets a request that outlasts ROADRUNNER_GRACE_PERIOD finish, then exits with 1, within the grace period       | [Stopping][] (`road-runner`)                                           |
+| lets a request that outlasts ROADRUNNER_GRACE_PERIOD, not ROADRUNNER_STOP_TIMEOUT, finish, then exits with 1  | [Stopping][] (`road-runner`)                                           |
+| cuts a request that outlasts ROADRUNNER_STOP_TIMEOUT, says so and exits with 143, in each privilege mode      | [Stopping][] (`road-runner`), README [Stopping](../README.md#stopping) |
+| waits for a running request however long it takes with ROADRUNNER_STOP_TIMEOUT=0, until docker stop kills it  | [Stopping][] (`road-runner`)                                           |
+| runs a one-off command under tini, without the stop bound of RoadRunner, so SIGTERM ends it at once           | [Stopping][] (`road-runner`)                                           |
 
 ### Known failures
 

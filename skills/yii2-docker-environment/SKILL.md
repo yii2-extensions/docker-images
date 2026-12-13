@@ -114,7 +114,9 @@ These defaults look like faults but are image contracts; report them instead of 
   listens where the file says and the health check, which asks the status plugin on `ROADRUNNER_STATUS_ADDRESS` for
   `HEALTHCHECK_PATH` (default `/health?plugin=http`), fails; the entrypoint logs which file it uses and which variables
   it does not read. On `docker stop` RoadRunner lets a request in flight finish even after `ROADRUNNER_GRACE_PERIOD`,
-  then exits with status 1. The workers keep the code in memory.
+  then exits with status 1, up to `ROADRUNNER_STOP_TIMEOUT` (default the grace period plus 2 seconds): a request still
+  running then is cut, a warning names the bound, and the container exits with status 143. The workers keep the code in
+  memory.
 
 ## Clean up and report
 

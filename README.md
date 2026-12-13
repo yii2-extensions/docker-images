@@ -488,9 +488,9 @@ the configured port cannot be bound. The container side of the port mappings cha
 - `cli`: `tini` passes `SIGTERM` on to the command, which ends at once unless it handles the signal itself, as a queue
   worker does; the container then exits with the command's status (`143` when the signal ended it).
 - `road-runner`: `tini` passes `SIGTERM` on to RoadRunner, which stops accepting requests, lets those in flight finish
-  and stops its workers. It does not end a running request: one that outlasts `ROADRUNNER_GRACE_PERIOD` (default `5`)
-  still gets its answer, then RoadRunner exits with status 1; one that outlasts Docker's grace period is killed with the
-  container.
+  and stops its workers. A request that outlasts `ROADRUNNER_GRACE_PERIOD` (default `5`) still gets its answer, then
+  RoadRunner exits with status 1; one still running after `ROADRUNNER_STOP_TIMEOUT` seconds (default: the grace period
+  plus `2`) is cut, and the container exits with status 143.
 
 See [Stopping](docs/configuration.md#stopping) for the sequences and for longer grace periods.
 

@@ -22,11 +22,14 @@
 # plugin for is HEALTHCHECK_PATH, the variable that names the health endpoint
 # of the apache flavor.
 #
-# RoadRunner runs as a child of tini, the container's main process, which
-# passes SIGTERM, the image's stop signal, on to it and reaps the processes
-# that RoadRunner's workers leave behind (RoadRunner as the main process
-# handles SIGTERM, but does not reap orphans). In root mode RoadRunner and its
-# workers run as www-data.
+# RoadRunner runs under tini, the container's main process, which passes
+# SIGTERM, the image's stop signal, on and reaps the processes that
+# RoadRunner's workers leave behind (RoadRunner as the main process handles
+# SIGTERM, but does not reap orphans). Between the two runs yii2-roadrunner
+# (roadrunner.sh), which passes the signal on to RoadRunner and ends it when it
+# still runs ROADRUNNER_STOP_TIMEOUT seconds later: RoadRunner itself waits
+# for a running request however long it takes. In root mode RoadRunner, its
+# workers and yii2-roadrunner run as www-data.
 #==============================================================================
 
 # Configuration used when the application has none, and the defaults of the Dockerfile, restored when a variable is
@@ -37,6 +40,12 @@ readonly ROADRUNNER_DEFAULT_STATUS_ADDRESS=127.0.0.1:2114
 readonly ROADRUNNER_DEFAULT_RPC_ADDRESS=tcp://127.0.0.1:6001
 readonly ROADRUNNER_DEFAULT_GRACE_PERIOD=5
 readonly ROADRUNNER_DEFAULT_LOG_MODE=production
+# Seconds a stop may take beyond ROADRUNNER_GRACE_PERIOD when ROADRUNNER_STOP_TIMEOUT is unset or empty: with the
+# default grace period, a stop that cuts a request ends the container within a second of these 7 seconds, well inside
+# the 10-second grace period of docker stop
+readonly ROADRUNNER_DEFAULT_STOP_MARGIN=2
+# Runs RoadRunner and bounds its stop at ROADRUNNER_STOP_TIMEOUT
+readonly ROADRUNNER_RUNNER=/usr/local/lib/yii2-docker/yii2-roadrunner
 # Log modes of RoadRunner: JSON lines, key and value text, the message alone, and no log (two spellings)
 readonly ROADRUNNER_LOG_MODES='^(production|development|raw|off|none)$'
 readonly ROADRUNNER_DEFAULT_HEALTHCHECK_PATH='/health?plugin=http'
@@ -108,6 +117,26 @@ flavor_configure() {
     fi
     export ROADRUNNER_GRACE_PERIOD="$((10#$ROADRUNNER_GRACE_PERIOD))"
 
+    # The bound on the stop: unset or empty, the grace period plus a margin; 0 for none; never shorter than the grace
+    # period, which the requests that end in time get in full
+    local default_stop_timeout=$((ROADRUNNER_GRACE_PERIOD + ROADRUNNER_DEFAULT_STOP_MARGIN))
+    export ROADRUNNER_STOP_TIMEOUT="${ROADRUNNER_STOP_TIMEOUT:-$default_stop_timeout}"
+    if [[ ! "$ROADRUNNER_STOP_TIMEOUT" =~ ^[0-9]{1,4}$ ]]; then
+        log ERROR "ROADRUNNER_STOP_TIMEOUT must be a number of seconds (got '${ROADRUNNER_STOP_TIMEOUT}')"
+        log INFO "Remedy: unset it for ${default_stop_timeout} (ROADRUNNER_GRACE_PERIOD plus" \
+            "${ROADRUNNER_DEFAULT_STOP_MARGIN}), or set the seconds a stop may take before the requests still running" \
+            "are cut, 0 for no limit"
+        exit 1
+    fi
+    export ROADRUNNER_STOP_TIMEOUT="$((10#$ROADRUNNER_STOP_TIMEOUT))"
+    if ((ROADRUNNER_STOP_TIMEOUT > 0 && ROADRUNNER_STOP_TIMEOUT < ROADRUNNER_GRACE_PERIOD)); then
+        log ERROR "ROADRUNNER_STOP_TIMEOUT (${ROADRUNNER_STOP_TIMEOUT}) must not be shorter than" \
+            "ROADRUNNER_GRACE_PERIOD (${ROADRUNNER_GRACE_PERIOD})"
+        log INFO "Remedy: unset ROADRUNNER_STOP_TIMEOUT for ${default_stop_timeout}, or set at least" \
+            "${ROADRUNNER_GRACE_PERIOD}, and keep the grace period of docker stop longer"
+        exit 1
+    fi
+
     if [[ ! "$HEALTHCHECK_PATH" =~ $ROADRUNNER_HEALTHCHECK_PATH_PATTERN ]]; then
         log ERROR "HEALTHCHECK_PATH must be an absolute URL path with an optional query, of letters, digits and" \
             "/ _ . ~ - (query also = & , %) (got '${HEALTHCHECK_PATH}')"
@@ -159,12 +188,21 @@ flavor_configure() {
             "(docs/configuration.md, RoadRunner)"
     fi
 
+    if ((ROADRUNNER_STOP_TIMEOUT > 0)); then
+        log INFO "On a stop, requests in flight get up to ${ROADRUNNER_STOP_TIMEOUT} seconds" \
+            "(ROADRUNNER_STOP_TIMEOUT); RoadRunner is then ended and the container exits with status 143"
+    else
+        log INFO "On a stop, RoadRunner waits for the requests in flight however long they take" \
+            "(ROADRUNNER_STOP_TIMEOUT=0), until the runtime kills the container"
+    fi
+
     log SUCCESS "RoadRunner configured"
 }
 
-# Starts RoadRunner under tini when no command is given; in root mode RoadRunner and its workers run as www-data.
+# Starts RoadRunner under tini, through yii2-roadrunner, when no command is given; in root mode both and the workers run
+# as www-data.
 flavor_start() {
-    local -a command=(rr serve -c "$ROADRUNNER_CONFIG_FILE" -w "$APP_BASE_DIR")
+    local -a command=("$ROADRUNNER_RUNNER" serve -c "$ROADRUNNER_CONFIG_FILE" -w "$APP_BASE_DIR")
 
     if is_root; then
         command=(setpriv --reuid=www-data --regid=www-data --init-groups -- "${command[@]}")

@@ -365,6 +365,7 @@ not).
 | `ROADRUNNER_STATUS_ADDRESS` | `127.0.0.1:2114`       | Address of the status plugin (`status.address`), which the health check asks.                                    |
 | `ROADRUNNER_RPC_ADDRESS`    | `tcp://127.0.0.1:6001` | Address of the RPC server (`rpc.listen`), which the workers, `rr reset` and `rr workers` use: `tcp://host:port`. |
 | `ROADRUNNER_GRACE_PERIOD`   | `5`                    | Seconds RoadRunner's plugins get to stop (`endure.grace_period`); see [Stopping](#road-runner).                  |
+| `ROADRUNNER_STOP_TIMEOUT`   | grace period plus `2`  | Seconds a stop may take before the requests still running are cut, `0` for none; see [Stopping](#road-runner).   |
 | `ROADRUNNER_LOG_MODE`       | `production`           | Mode of RoadRunner's log (`logs.mode`): `production` (JSON lines), `development` (text), `raw`, `off` or `none`. |
 | `ROADRUNNER_CONFIG`         | unset                  | Configuration file to use instead of `.rr.yaml` in `APP_BASE_DIR`; absolute, or relative to `APP_BASE_DIR`.      |
 | `HEALTHCHECK_PATH`          | `/health?plugin=http`  | What the health check asks the status plugin for: an absolute path with an optional query.                       |
@@ -379,8 +380,10 @@ server listens where the file says, and the container is unhealthy unless the fi
 `ROADRUNNER_STATUS_ADDRESS`. At every start the entrypoint logs which file it uses and the values of the variables it
 expects the file to read, then a warning with the remedy that names those the file does not mention. A missing
 `ROADRUNNER_CONFIG` file stops the container with a remedy, and so do an address that is not `host:port`, `[IPv6]:port`
-or `:port`, the same address for HTTP and the status plugin, a grace period that is not a positive number of seconds,
-and a `HEALTHCHECK_PATH` with other characters than letters, digits and `/ _ . ~ -` (in its query also `= & , %`).
+or `:port`, the same address for HTTP and the status plugin, a grace period that is not a positive number of seconds, a
+stop timeout that is not a number of seconds or is shorter than the grace period, and a `HEALTHCHECK_PATH` with other
+characters than letters, digits and `/ _ . ~ -` (in its query also `= & , %`). `ROADRUNNER_STOP_TIMEOUT` is the image's,
+not RoadRunner's: the file does not read it.
 
 A complete `.rr.yaml` for an application, which RoadRunner can also read outside the image when the variables are set:
 
@@ -392,7 +395,7 @@ rpc:
 
 server:
   # the entry script runs the worker loop
-  command: "php ./${APP_PUBLIC_DIR}/index.php"
+  command: "php -f ${APP_PUBLIC_DIR}/index.php"
   relay: pipes
 
 http:
@@ -513,19 +516,43 @@ last longer than the grace period a longer one (`docker stop --time`, Compose `s
 
 ### `road-runner`
 
-The stop signal is `SIGTERM`. RoadRunner runs as a child of `tini`, the container's main process, which passes the
-signal on to it and reaps the processes its workers leave behind (RoadRunner itself handles `SIGTERM` but does not reap
-orphaned processes). RoadRunner stops accepting connections, lets the requests in flight finish, stops its workers and
-exits with status 0, in every user mode: without requests in flight a stop takes about one second, with a three-second
-request in flight about one second more than the request.
+The stop signal is `SIGTERM`. RoadRunner runs under `tini`, the container's main process, which passes the signal on and
+reaps the processes the workers leave behind (RoadRunner itself handles `SIGTERM` but does not reap orphaned processes);
+between the two, the image's `yii2-roadrunner` script passes the signal on to RoadRunner and bounds the stop. RoadRunner
+stops accepting connections, lets the requests in flight finish, stops its workers and exits with status 0, in every
+user mode: without requests in flight a stop takes about one second, with a three-second request in flight about one
+second more than the request.
 
 RoadRunner does not end a running request when its grace period, `ROADRUNNER_GRACE_PERIOD` seconds (default `5`), is up:
-the request still gets its whole answer, RoadRunner logs `context deadline exceeded` and exits with status 1. A request
-that outlasts the grace period of the runtime is killed with the container (status 137). The grace period bounds the
-stop of RoadRunner's other plugins. To give requests more time, give the runtime a longer grace period
-(`docker stop --time`, Compose `stop_grace_period`), and raise `ROADRUNNER_GRACE_PERIOD` with it, keeping it a few
-seconds shorter, so that RoadRunner exits with 0 when the requests end in time. A command given to `docker run` runs
-under `tini` instead of RoadRunner and receives `SIGTERM` itself.
+the request still gets its whole answer, RoadRunner logs `context deadline exceeded` and exits with status 1 right after
+the request. The grace period bounds the stop of RoadRunner's other plugins. The image bounds the stop instead: when
+RoadRunner still runs `ROADRUNNER_STOP_TIMEOUT` seconds after the stop signal, by default the grace period plus `2`, so
+`7`, `yii2-roadrunner` logs a warning (`RoadRunner was still running 7 seconds after the stop signal`, naming the
+variable) and sends `SIGTERM` again, on which RoadRunner exits at once (`exit forced`). The requests still running are
+cut: their clients get no answer, the connection closes. Their workers end with the container, which exits with status
+143 within a second of the bound, about seven seconds after the stop signal by default, inside the 10-second grace
+period of `docker stop` and Compose, in every user mode.
+
+| Status | Stop                                                                                                       |
+| ------ | ---------------------------------------------------------------------------------------------------------- |
+| `0`    | Every request ended, and RoadRunner stopped, within `ROADRUNNER_GRACE_PERIOD`.                             |
+| `1`    | The stop outlasted `ROADRUNNER_GRACE_PERIOD`; every request ended before the bound, with its whole answer. |
+| `143`  | A request still ran at `ROADRUNNER_STOP_TIMEOUT` and was cut.                                              |
+| `137`  | The runtime killed the container: its grace period ended first, or `ROADRUNNER_STOP_TIMEOUT` is `0`.       |
+
+RoadRunner also exits with status 1 when it cannot start, for example when a worker fails at startup.
+
+To give requests more time, raise `ROADRUNNER_GRACE_PERIOD`, which moves the default of `ROADRUNNER_STOP_TIMEOUT` with
+it, or `ROADRUNNER_STOP_TIMEOUT` alone, together with the grace period of the runtime, keeping the latter at least two
+seconds longer than `ROADRUNNER_STOP_TIMEOUT`: for example `ROADRUNNER_GRACE_PERIOD=25` (the bound is then 27 seconds)
+with `docker stop --time 30`, Compose `stop_grace_period: 30s` or Kubernetes `terminationGracePeriodSeconds: 30`.
+`ROADRUNNER_STOP_TIMEOUT=0` sets no bound: RoadRunner waits for the requests however long they take, until the runtime
+kills the container, as earlier releases did. The entrypoint stops with a remedy when `ROADRUNNER_STOP_TIMEOUT` is not a
+number of seconds or is shorter than `ROADRUNNER_GRACE_PERIOD`, takes the default when it is empty or removed from the
+container environment, and logs the bound at every start.
+
+A command given to `docker run` runs under `tini` instead of RoadRunner, without `yii2-roadrunner`, and receives
+`SIGTERM` itself.
 
 ## PHP-FPM status
 
