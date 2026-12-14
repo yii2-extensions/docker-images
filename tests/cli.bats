@@ -63,14 +63,16 @@ start_command() {
 }
 
 @test "runs the command as www-data by default, as any --user UID:GID, and as root with --user root" {
+    # The entrypoint logs to standard error, which Docker may deliver after the command's standard output: the user id
+    # is the one line made of digits, wherever it comes
     run -0 run_container -- id -u
-    assert_equal 33 "$(tail -n 1 <<<"$output")"
+    assert_equal 33 "$(grep -E -x '[0-9]+' <<<"$output")"
 
     run -0 run_container --user "${OTHER_UID}:${OTHER_UID}" -- id -u
-    assert_equal "$OTHER_UID" "$(tail -n 1 <<<"$output")"
+    assert_equal "$OTHER_UID" "$(grep -E -x '[0-9]+' <<<"$output")"
 
     run -0 run_container --user root -- id -u
-    assert_equal 0 "$(tail -n 1 <<<"$output")"
+    assert_equal 0 "$(grep -E -x '[0-9]+' <<<"$output")"
 }
 
 @test "creates runtime/, public/assets/ and public/uploads/ owned by the --user in a project bind-mounted at /app" {
@@ -91,9 +93,11 @@ start_command() {
 }
 
 @test "keeps every PHP function available to commands, whatever PHP_DISABLE_FUNCTIONS says" {
-    run -0 run_app PHP_DISABLE_FUNCTIONS=exec,shell_exec -- php -r 'echo function_exists("exec") ? "available" : "disabled";'
+    run -0 run_app PHP_DISABLE_FUNCTIONS=exec,shell_exec -- \
+        php -r 'echo function_exists("exec") ? "available" : "disabled", PHP_EOL;'
 
-    assert_equal available "$(tail -n 1 <<<"$output")"
+    # A line of its own, wherever the entrypoint's log on standard error comes
+    assert_equal available "$(grep -x -e available -e disabled <<<"$output")"
 }
 
 @test "runs the command under tini, the container's main process, and declares SIGTERM as its stop signal" {
