@@ -59,11 +59,13 @@ purge() {
         rm -rf /var/www/html/*
     fi
 
-    # Files that record when the build ran and that the image does not need: ldconfig's own cache of library times
-    # (the loader reads ld.so.cache; ldconfig writes this file again when it runs), the log of update-alternatives,
-    # and the font caches, which fontconfig would find stale anyway: it validates them against directory times, which
-    # the image exporter rewrites. Without them two builds of the same sources give the same root filesystem layer.
-    rm -f /var/cache/ldconfig/aux-cache /var/log/alternatives.log
+    # Files that record when or how the build ran and that the image does not need: ldconfig's own cache of library
+    # times (the loader reads ld.so.cache; ldconfig writes this file again when it runs), the log of
+    # update-alternatives, the font caches, which fontconfig would find stale anyway (it validates them against
+    # directory times, which the image exporter rewrites), and the log of fc-cache, whose lines follow the order the
+    # file system lists the cache directory in. Without them two builds of the same sources give the same root
+    # filesystem layer.
+    rm -f /var/cache/ldconfig/aux-cache /var/log/alternatives.log /var/log/fontconfig.log
     rm -rf /var/cache/fontconfig/*
 }
 
