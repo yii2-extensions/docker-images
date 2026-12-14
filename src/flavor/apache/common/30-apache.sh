@@ -17,6 +17,12 @@ readonly SSL_GENERATED_DIR="${YII2_RUN_DIR}/ssl"
 # APACHE_DOCUMENT_ROOT of the image; a container cannot tell an explicit value equal to it from the image default
 readonly APP_DEFAULT_DOCUMENT_ROOT="${APP_DEFAULT_BASE_DIR}/${APP_DEFAULT_PUBLIC_DIR}"
 
+# Default of APACHE_STATIC_CACHE_MAX_AGE, as in the Dockerfile (one year, the lifetime the image always sent); restored
+# when the variable is unset or empty
+readonly APACHE_DEFAULT_STATIC_CACHE_MAX_AGE=31536000
+# Largest APACHE_STATIC_CACHE_MAX_AGE: mod_expires reads the seconds as a C int, and RFC 9111 caps delta-seconds there
+readonly APACHE_MAX_STATIC_CACHE_MAX_AGE=2147483647
+
 # Certificate pair chosen by ssl_prepare_certificates
 SSL_ACTIVE_CERT_FILE=""
 SSL_ACTIVE_KEY_FILE=""
@@ -31,7 +37,7 @@ apache_configure() {
     local ssl_key_file="${SSL_KEY_FILE:-${ssl_dir}/key.pem}"
     local ssl_chain_file="${SSL_CHAIN_FILE:-}"
     local ssl_auto_generate="${SSL_AUTO_GENERATE:-true}"
-    local http_port https_port health_path status_path ping_path
+    local http_port https_port health_path status_path ping_path static_cache_max_age
     local document_root
     document_root="$(app_document_root)"
 
@@ -47,6 +53,14 @@ apache_configure() {
     health_path="$(apache_endpoint_path HEALTHCHECK_PATH /health)"
     status_path="$(apache_endpoint_path PHP_FPM_STATUS_PATH /fpm-status)"
     ping_path="$(apache_endpoint_path PHP_FPM_PING_PATH /fpm-ping)"
+    static_cache_max_age="$(apache_static_cache_max_age)"
+
+    if [[ "$static_cache_max_age" == 0 ]]; then
+        log INFO "Browsers revalidate images, CSS and fonts on every use (APACHE_STATIC_CACHE_MAX_AGE=0)"
+    elif [[ "$static_cache_max_age" != "$APACHE_DEFAULT_STATIC_CACHE_MAX_AGE" ]]; then
+        log INFO "Browsers may cache images, CSS and fonts for ${static_cache_max_age} seconds" \
+            "(APACHE_STATIC_CACHE_MAX_AGE)"
+    fi
 
     SSL_ACTIVE_CERT_FILE="$ssl_cert_file"
     SSL_ACTIVE_KEY_FILE="$ssl_key_file"
@@ -116,6 +130,7 @@ apache_configure() {
         apache_env_line APACHE_DOCUMENT_ROOT "$document_root"
         apache_env_line APACHE_DOCUMENT_ROOT_REGEX "$(apache_regex_literal "$document_root")"
         apache_env_line APP_BASE_DIR_REGEX "$(apache_regex_literal "$APP_BASE_DIR")"
+        apache_env_line APACHE_STATIC_CACHE_MAX_AGE "$static_cache_max_age"
         apache_env_line SSL_CERT_FILE "$SSL_ACTIVE_CERT_FILE"
         apache_env_line SSL_KEY_FILE "$SSL_ACTIVE_KEY_FILE"
         apache_env_line SSL_CHAIN_FILE "$ssl_chain_file"
@@ -123,6 +138,7 @@ apache_configure() {
     chmod 0644 "$APACHE_RUNTIME_ENV_FILE"
 
     export APACHE_DOCUMENT_ROOT="$document_root" APACHE_HTTP_PORT="$http_port" APACHE_HTTPS_PORT="$https_port"
+    export APACHE_STATIC_CACHE_MAX_AGE="$static_cache_max_age"
 
     log SUCCESS "Apache configured (defines: ${defines[*]:-none})"
 }
@@ -179,6 +195,23 @@ apache_port() {
 
     if [[ ! "$value" =~ ^[0-9]{1,5}$ ]] || ((10#$value < 1 || 10#$value > 65535)); then
         log ERROR "$1 must be a port number between 1 and 65535 (got '${value}')"
+        exit 1
+    fi
+
+    printf '%s' "$((10#$value))"
+}
+
+# Prints the seconds of APACHE_STATIC_CACHE_MAX_AGE, the lifetime mod_expires gives the static file types of
+# vhost-common.conf (Cache-Control max-age and Expires), or exits with an explanation. Unset or empty takes the default;
+# 0 makes browsers revalidate those files on every use, as they do for HTML.
+apache_static_cache_max_age() {
+    local value="${APACHE_STATIC_CACHE_MAX_AGE:-$APACHE_DEFAULT_STATIC_CACHE_MAX_AGE}"
+
+    if [[ ! "$value" =~ ^[0-9]{1,10}$ ]] || ((10#$value > APACHE_MAX_STATIC_CACHE_MAX_AGE)); then
+        log ERROR "APACHE_STATIC_CACHE_MAX_AGE must be a number of seconds from 0 to" \
+            "${APACHE_MAX_STATIC_CACHE_MAX_AGE} (got '${value}')"
+        log INFO "Remedy: set it to ${APACHE_DEFAULT_STATIC_CACHE_MAX_AGE} (one year, the default) when file names" \
+            "change with their content, or to 0 to make browsers revalidate static files on every use"
         exit 1
     fi
 

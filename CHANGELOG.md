@@ -8,6 +8,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## v2.9.0 Under development
 
 - feat: bound the stop of the `road-runner` flavor at `ROADRUNNER_STOP_TIMEOUT`, cutting requests still running and exiting with `143`.
+- feat: set the browser cache lifetime of images, CSS and fonts in the `apache` flavor with `APACHE_STATIC_CACHE_MAX_AGE`, still one year by default.
 
 ## v2.8.0 December 13, 2026
 

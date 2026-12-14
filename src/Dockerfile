@@ -350,6 +350,8 @@ ENV SERVICE_TYPE=apache-fpm \
     APACHE_HTTP_PORT=80 \
     APACHE_HTTPS_PORT=443 \
     APACHE_ERROR_LOG_FILE=/proc/self/fd/2 \
+    # Seconds browsers may cache images, CSS and fonts (vhost-common.conf): one year; 0 makes them revalidate every use
+    APACHE_STATIC_CACHE_MAX_AGE=31536000 \
     # Apache MPM Event Configuration
     APACHE_ASYNC_REQUEST_WORKER_FACTOR=2 \
     # Seconds a stopping container gives the requests in flight; the whole stop fits Docker's 10-second grace period
