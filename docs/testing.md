@@ -281,7 +281,11 @@ Every test of this file applies to the `apache` flavor only.
 | keeps the Content-Security-Policy the application sends                               | [Apache and HTTPS][] (an application CSP takes precedence) |
 | adds upgrade-insecure-requests to the default Content-Security-Policy over HTTPS only | [Apache and HTTPS][] (default CSP)                         |
 | adds no cache lifetime to dynamic responses                                           | [Apache and HTTPS][] (dynamic JSON cache policy)           |
-| serves static CSS with a cache lifetime of one year                                   | [Apache and HTTPS][] (static cache lifetimes)              |
+| gives images, CSS and fonts a one-year cache lifetime by default, assets included     | [Apache and HTTPS][] (static cache lifetimes)              |
+| has browsers revalidate static files at APACHE_STATIC_CACHE_MAX_AGE=0, answering 304  | [Apache and HTTPS][] (static cache lifetimes)              |
+| gives images, CSS and fonts the cache lifetime set by APACHE_STATIC_CACHE_MAX_AGE     | [Apache and HTTPS][] (static cache lifetimes)              |
+| refuses an APACHE_STATIC_CACHE_MAX_AGE that is not a number of seconds, with a remedy | [Apache and HTTPS][] (static cache lifetimes)              |
+| keeps the one-year lifetime when APACHE_STATIC_CACHE_MAX_AGE is empty or removed      | [Apache and HTTPS][] (static cache lifetimes)              |
 
 #### `logs-and-stop.bats`: logs and stopping
 

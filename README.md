@@ -413,6 +413,10 @@ the other flavors, set both and the working directory:
 `-e APP_BASE_DIR=/app -e APP_PUBLIC_DIR=public -w /app -v "$PWD":/app` (see the
 [application directory](docs/configuration.md#application-directory) for how they relate to `APACHE_DOCUMENT_ROOT`).
 
+The `apache` flavor sends images, CSS and fonts with a browser cache lifetime of one year, which suits file names that
+change with their content. When a changed file keeps its name, set `APACHE_STATIC_CACHE_MAX_AGE=0` (seconds) so that
+browsers revalidate those files on every use; see [Apache and HTTPS](docs/configuration.md#apache-and-https).
+
 The loopback-only guarantee belongs to Apache. In the `fpm` flavor, PHP-FPM answers its ping page, always configured for
 the health check, and its status page, configured only with `ENABLE_FPM_STATUS=true`, to every FastCGI client that
 reaches port 9000; the image publishes no port, and the web server in front of it decides whether HTTP clients reach
