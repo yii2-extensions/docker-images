@@ -120,3 +120,70 @@ setup() {
         assert_json "$(http_get /api/items/1 --request "$method")" ".method == \"${method}\""
     done
 }
+
+# Copies the fixture (prepare_app) without its web/.htaccess: the image's own rewrite rules for the document root apply
+# only where the application's .htaccess has none, because rules there replace them.
+prepare_app_without_rewrite_rules() {
+    prepare_app
+    rm "${APP_DIR}/web/.htaccess"
+}
+
+@test "redirects GET and HEAD for a path with a trailing slash to the same URL path without it" {
+    prepare_app_without_rewrite_rules
+    start_app
+
+    assert_equal "301 ${HTTP_URL}/site/about" "$(redirect_target /site/about/)"
+    assert_equal "301 ${HTTP_URL}/site/about?a=1&b=2" "$(redirect_target '/site/about/?a=1&b=2')"
+    assert_equal "301 ${HTTP_URL}/site/about" "$(redirect_target /site/about/ --head)"
+    assert_equal "301 ${HTTPS_URL}/site/about?a=1" "$(redirect_target "${HTTPS_URL}/site/about/?a=1" --http2)"
+    assert_json "$(http_get /site/about)" '.fixture == "ok" and .uri == "/site/about"'
+}
+
+@test "passes other methods for a path with a trailing slash to the application, body included" {
+    prepare_app_without_rewrite_rules
+    start_app
+
+    for method in POST PUT PATCH DELETE; do
+        assert_json "$(http_get /site/about/ --request "$method" --data a=1)" \
+            ".method == \"${method}\" and .uri == \"/site/about/\" and .body == \"a=1\""
+    done
+}
+
+@test "redirects to the URL path under another application directory, document root or port" {
+    prepare_app_without_rewrite_rules
+    mv "${APP_DIR}/web" "${APP_DIR}/public"
+
+    APP_TARGET=/app start_app APP_BASE_DIR=/app APP_PUBLIC_DIR=public APACHE_HTTP_PORT=8080 APACHE_HTTPS_PORT=8443
+    assert_equal "301 ${HTTP_URL}/site/about?a=1" "$(redirect_target '/site/about/?a=1')"
+    assert_equal "301 ${HTTPS_URL}/site/about?a=1" "$(redirect_target "${HTTPS_URL}/site/about/?a=1")"
+
+    start_app APACHE_DOCUMENT_ROOT=/var/www/app/public
+    assert_equal "301 ${HTTP_URL}/site/about?a=1" "$(redirect_target '/site/about/?a=1')"
+}
+
+@test "runs the entry script for a path after its name, as in Yii URLs that show the script name" {
+    start_app
+
+    assert_json "$(http_get '/index.php/site/about?page=1')" '.fixture == "ok"
+        and .uri == "/index.php/site/about?page=1" and .path_info == "/site/about" and .script_name == "/index.php"'
+    assert_json "$(https_get /index.php/site/about --http2)" '.fixture == "ok" and .path_info == "/site/about"'
+}
+
+@test "runs no other file through the path after a script; a missing script reaches the application" {
+    prepare_app
+    mkdir -p "${APP_DIR}/web/uploads"
+    printf '<?php echo "uploaded script ran";\n' >"${APP_DIR}/web/uploads/upload.php"
+    printf '<?php echo "image ran";\n' >"${APP_DIR}/web/uploads/image.jpg"
+    chmod -R a+rX "${APP_DIR}/web/uploads"
+    start_app
+
+    # The path after the entry script is its path info, never a script to run
+    assert_json "$(http_get /index.php/uploads/upload.php)" '.fixture == "ok" and .path_info == "/uploads/upload.php"'
+    assert_json "$(http_get /index.php/responses.php)" '.fixture == "ok" and .path_info == "/responses.php"'
+    assert_equal 403 "$(http_status /uploads/upload.php)" "Status of a script among the uploads"
+    # A file that is not PHP never runs, whatever follows its name
+    assert_equal 404 "$(http_status /uploads/image.jpg/upload.php)" "Status of a path after an image"
+    assert_not_contains "$(http_get /uploads/image.jpg/upload.php)" "image ran"
+    # A PHP file that does not exist reaches the application
+    assert_json "$(http_get /missing.php)" '.fixture == "ok" and .uri == "/missing.php"'
+}

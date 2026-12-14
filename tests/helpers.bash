@@ -435,6 +435,14 @@ http_redirect() {
         "$(url "$HTTP_URL" "$1")"
 }
 
+# Usage: redirect_target <path> [curl option...]
+# Prints the status code and the redirect target (the Location header, resolved against the request URL) of a request;
+# a path is relative to HTTP_URL, a full URL such as "${HTTPS_URL}/path" is used as it is.
+redirect_target() {
+    curl --silent --insecure --output /dev/null --write-out '%{http_code} %{redirect_url}' --max-time 10 "${@:2}" \
+        "$(url "$HTTP_URL" "$1")"
+}
+
 # Usage: https_get_verified <path> <host name> <certificate file>
 # Prints the body of an HTTPS request to the host name that trusts only the given certificate, so it succeeds only
 # when the container presents that certificate.

@@ -30,6 +30,12 @@ setup() {
     done
 }
 
+@test "reports the PDO, intl and OPcache extensions as loaded in the health document" {
+    start_app
+
+    assert_json "$(http_get /health)" '.checks == {"ext_pdo": "ok", "ext_intl": "ok", "ext_opcache": "ok"}'
+}
+
 @test "moves the public health endpoint to HEALTHCHECK_PATH" {
     start_app HEALTHCHECK_PATH=/ready
 

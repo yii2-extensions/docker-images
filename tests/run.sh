@@ -7,9 +7,10 @@
 #   bash tests/run.sh ghcr.io/yii2-extensions/apache:8.5-debian-dev
 #   bash tests/run.sh ghcr.io/yii2-extensions/apache:8.5-debian-dev --filter 'HTTP/2' tests/serving.bats
 #
-# Requirements: Bash, Docker with a local rootful Linux daemon without user-namespace remapping, curl, jq, and
-# bats-core 1.5 or newer. The image must already exist locally; nothing is pushed or published, and the only image
-# pulled is the web server the tests of an fpm image put in front of it (CONTRACT_WEB_IMAGE), when it is not local yet.
+# Requirements: Bash, Docker with a local rootful Linux daemon without user-namespace remapping, curl with HTTP/2 and
+# Brotli support, jq, and bats-core 1.5 or newer. The image must already exist locally; nothing is pushed or published,
+# and the only image pulled is the web server the tests of an fpm image put in front of it (CONTRACT_WEB_IMAGE), when
+# it is not local yet.
 # The tests of a road-runner image install the Composer packages of their worker from Packagist once per run, and
 # extending.bats builds an extension, so both need network access.
 # The tests run as the calling user, which must not be root, because they compare the owners of the files a container
@@ -65,6 +66,13 @@ for command in docker curl jq "$bats_bin"; do
     command -v "$command" >/dev/null || die "Missing command: ${command}."
 done
 [[ "$(id -u)" -ne 0 ]] || die "Run as a non-root user: the tests compare file owners with the calling user."
+
+# The tests of the web flavors ask for HTTP/2 and for Brotli answers, which curl must be able to read.
+curl_features="$(curl --version)"
+for feature in HTTP2 brotli; do
+    grep -qw -- "$feature" <<<"$curl_features" ||
+        die "curl lacks ${feature} support (see the Features line of curl --version), which the tests need."
+done
 
 # File owners in a bind mount must match the host user, which rootless Docker and user-namespace remapping change.
 while IFS= read -r option; do

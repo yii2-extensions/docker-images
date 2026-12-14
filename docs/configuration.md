@@ -253,7 +253,7 @@ These variables configure Apache, in the `apache` flavor only.
 | `SSL_CHAIN_FILE`               | empty                 | Optional chain file. A path that does not exist is ignored with a warning.                                              |
 | `APACHE_DISABLE_OCSP_STAPLING` | `false`               | `true` disables OCSP stapling.                                                                                          |
 | `APACHE_DOCUMENT_ROOT`         | `/var/www/app/web`    | Document root; any other value wins over `APP_PUBLIC_DIR` (see [Application directory](#application-directory)).        |
-| `APACHE_STATIC_CACHE_MAX_AGE`  | `31536000`            | Seconds browsers may cache images, CSS and fonts without asking again; `0` makes them revalidate on every use.          |
+| `APACHE_STATIC_CACHE_MAX_AGE`  | `31536000`            | Seconds browsers may cache images, CSS, JavaScript and fonts without asking; `0` makes them revalidate on every use.    |
 | `APACHE_ACCESS_LOG`            | `/proc/self/fd/1`     | Access log destination (JSON lines).                                                                                    |
 | `APACHE_ERROR_LOG_FILE`        | `/proc/self/fd/2`     | Error log destination.                                                                                                  |
 | `APACHE_ARGUMENTS`             | empty                 | Extra arguments for `apache2ctl`; the entrypoint appends its own `-D` defines.                                          |
@@ -267,22 +267,33 @@ explicitly.
 The default configuration preserves application cookie attributes, error response bodies and dynamic JSON cache policy.
 The default CSP upgrades insecure resources on HTTPS responses only; an application-supplied CSP takes precedence.
 
+Paths that are neither a file nor a directory reach the entry script `index.php`, unless the application's own
+`.htaccess` in the document root has rewrite rules, which replace these. `RewriteOptions Inherit` in that file runs the
+image's rules after the file's own: a front-controller rule in the file then answers a routed path first, so the
+redirect below never runs for it, and an application that keeps such a rule and wants the redirect writes its own before
+it. A `GET` or `HEAD` request for such a path that ends in a slash is redirected with status 301 to the same URL path
+without the slash, the query string kept; other methods reach the application as sent, body included. A path after the
+name of a PHP file, such as `/index.php/site/about` (Yii's URLs with `showScriptName`), runs that file with the rest as
+`PATH_INFO`; a file that is not PHP is never run, whatever follows its name.
+
 Static files get explicit cache lifetimes by type, wherever they are in the document root. Images (JPEG, GIF, PNG, WebP,
-SVG, icons), CSS and fonts (TTF, OTF, WOFF, WOFF2, EOT) get `Cache-Control: max-age` and `Expires` for
-`APACHE_STATIC_CACHE_MAX_AGE` seconds, one year by default: browsers reuse them without asking until then, which suits
-file names that change with their content. HTML pages get `max-age=0`. JavaScript files, which Apache serves as
-`text/javascript`, and other types get no lifetime, so browsers apply their own heuristics.
+SVG, icons), CSS, JavaScript (`.js` and `.mjs`) and fonts (TTF, OTF, WOFF, WOFF2, EOT) get `Cache-Control: max-age` and
+`Expires` for `APACHE_STATIC_CACHE_MAX_AGE` seconds, one year by default: browsers reuse them without asking until then,
+which suits file names that change with their content. HTML pages get `max-age=0`. Other types, such as JSON, source
+maps, web manifests, AVIF images and video, get no lifetime, so browsers apply their own heuristics.
 
 Set `APACHE_STATIC_CACHE_MAX_AGE=0` when changed files keep their names, as an application's own stylesheets and images
 usually do. Yii's published assets are treated the same: the hash directory under `assets/` follows the source directory
 and its modification time, which editing a file in place does not change, unless the asset manager appends timestamps to
 the URLs (`appendTimestamp`). With `0`, these types get `max-age=0`, as HTML pages do, so browsers ask again at every
 use with `If-None-Match` and `If-Modified-Since`, and receive a changed file at once. Apache answers `304 Not Modified`
-without a body while the file is unchanged, except for the types it compresses (CSS and SVG): the `ETag` of a compressed
-answer ends in `-br` or `-gzip`, which Apache does not match on revalidation, so those come again in full, compressed.
-An unset or empty value takes the default, also when the variable is removed from the container environment; the
-entrypoint stops with an error and a remedy when it is not a whole number of seconds from `0` to `2147483647`, the
-largest Apache reads.
+without a body while the file is unchanged, also for the types it compresses (CSS, JavaScript, SVG): the `ETag` of a
+compressed answer ends in `-br` or `-gzip`, and Apache matches it when the request accepts that encoding. To do so it
+removes that ending from `If-None-Match` before the request is handled, for PHP as well, so a validator the application
+sets on a compressed answer (Yii's `HttpCache`) matches too; an application whose own `ETag` ends in `-br"` or `-gzip"`
+on an answer that is not compressed receives it without that ending and answers in full. An unset or empty value takes
+the default, also when the variable is removed from the container environment; the entrypoint stops with an error and a
+remedy when it is not a whole number of seconds from `0` to `2147483647`, the largest Apache reads.
 
 JSON access logs keep their field names and numeric types. Valid UTF-8 is preserved; bytes outside valid UTF-8 sequences
 are represented as `\u00HH`, one code point per original byte. Literal backslashes remain literal. Encoding runs inside
@@ -632,6 +643,11 @@ variable; change the variable instead (empty disables nothing). On PHP 8.6, whos
 ([php/php-src#21974](https://github.com/php/php-src/issues/21974)); the variable does not, so use it there. When the
 variable is removed from the container environment (`-e PHP_DISABLE_FUNCTIONS` or Compose
 `environment: [PHP_DISABLE_FUNCTIONS]` while it is unset on the host), the entrypoint applies the default list.
+
+`PHP_DISPLAY_ERRORS`, `PHP_SESSION_HANDLER` and `PHP_SESSION_PATH` are defaults that the application can change with
+`ini_set()`. Yii's error handler turns `display_errors` off before it renders its own error page, so with
+`PHP_DISPLAY_ERRORS=1` an error in a Yii application is shown once, by Yii. The other values are locked for the pool:
+`ini_set()` cannot change them, although the `error_reporting()` function still sets the error level of a request.
 
 | Variable                     | Default                                           |
 | ---------------------------- | ------------------------------------------------- |
