@@ -5,6 +5,8 @@ All notable changes to this project will be documented in this file.
 The format is based on [Conventional Commits](https://www.conventionalcommits.org/en/v1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## v2.10.0 Under development
+
 ## v2.9.0 December 14, 2026
 
 - feat: bound the stop of the `road-runner` flavor at `ROADRUNNER_STOP_TIMEOUT`, cutting requests still running and exiting with `143`.
