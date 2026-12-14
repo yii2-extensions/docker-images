@@ -6,12 +6,17 @@ declare(strict_types=1);
 // path that is not a file to it, so `/site/index` reaches it like a pretty URL of a Yii route. It answers with a JSON
 // report of what the image contract tests check: the request as PHP saw it, the user that ran it, the environment and
 // the effective settings. `/slow` runs slow.php through it, for a web server that executes the entry script only, and
-// `?warn=NAME` raises the PHP warning "fixture warning NAME" first, to find it in the error log.
+// `?warn=NAME` raises the PHP warning "fixture warning NAME" first, to find it in the error log; with
+// `?display_errors=0` it first turns display_errors off, as Yii's error handler does.
 
 if (strtok($_SERVER['REQUEST_URI'] ?? '', '?') === '/slow') {
     require __DIR__ . '/slow.php';
 
     return;
+}
+
+if (($_GET['display_errors'] ?? '') === '0') {
+    ini_set('display_errors', '0');
 }
 
 $warning = (string) ($_GET['warn'] ?? '');
@@ -27,6 +32,8 @@ echo json_encode(
         'fixture' => 'ok',
         'method' => $_SERVER['REQUEST_METHOD'] ?? '',
         'uri' => $_SERVER['REQUEST_URI'] ?? '',
+        'path_info' => $_SERVER['PATH_INFO'] ?? '',
+        'script_name' => $_SERVER['SCRIPT_NAME'] ?? '',
         'https' => ($_SERVER['HTTPS'] ?? '') === 'on',
         'uid' => posix_geteuid(),
         'exec_available' => function_exists('exec'),
@@ -41,6 +48,7 @@ echo json_encode(
             'YII_ENV' => getenv('YII_ENV'),
         ],
         'ini' => [
+            'display_errors' => ini_get('display_errors'),
             'error_reporting' => error_reporting(),
             'memory_limit' => ini_get('memory_limit'),
             'opcache.jit' => ini_get('opcache.jit'),

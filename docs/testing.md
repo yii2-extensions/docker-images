@@ -182,6 +182,11 @@ Every test of this file applies to the `apache` flavor only.
 | serves published assets, including directories named widgets and vendor                       | [Upgrading from v1][] ("Published assets are served")                             |
 | denies hidden files such as .env in the document root                                         | Intended: `vhost-common.conf` denies hidden files in the document root            |
 | passes PUT, PATCH and DELETE requests to the application                                      | [Upgrading from v1][] (`<LimitExcept>` removed)                                   |
+| redirects GET and HEAD for a path with a trailing slash to the same URL path without it       | [Apache and HTTPS][] (trailing slash)                                             |
+| passes other methods for a path with a trailing slash to the application, body included       | [Apache and HTTPS][] (trailing slash)                                             |
+| redirects to the URL path under another application directory, document root or port          | [Apache and HTTPS][] (trailing slash), [Application directory][]                  |
+| runs the entry script for a path after its name, as in Yii URLs that show the script name     | [Apache and HTTPS][] (`PATH_INFO`)                                                |
+| runs no other file through the path after a script; a missing script reaches the application  | [Apache and HTTPS][] (`PATH_INFO`)                                                |
 
 #### `health.bats`: health checks
 
@@ -193,6 +198,7 @@ of `fpm` and `road-runner`.
 | reports healthy to Docker once Apache and PHP-FPM answer                                                   | [Health checks][]                                         |
 | reports healthy to Docker within three seconds of answering, because it probes every second while starting | [Health checks][], [Health endpoints][] (start interval)  |
 | answers /health with a JSON status document, with or without a trailing slash                              | [Health checks][], [Health endpoints][]                   |
+| reports the PDO, intl and OPcache extensions as loaded in the health document                              | [Health endpoints][] (`checks`)                           |
 | moves the public health endpoint to HEALTHCHECK_PATH                                                       | [Health endpoints][]                                      |
 | refuses to start when HEALTHCHECK_PATH is not an absolute URL path                                         | [Health endpoints][]                                      |
 | hands /health to the application when ENABLE_HEALTH_ENDPOINT is false                                      | [Health endpoints][]                                      |
@@ -259,6 +265,7 @@ of `fpm` and `road-runner`.
 | reads and writes PNG, JPEG, WebP and GIF with Imagick, and ships without Ghostscript                        | [Extending the image][] (Ghostscript is not included)                 | all             |
 | reports the errors of PHP_ERROR_REPORTING in web requests, every level but deprecations by default          | [PHP][] (`PHP_ERROR_REPORTING`)                                       | `apache`, `fpm` |
 | applies a custom PHP_ERROR_REPORTING to web requests, and refuses a value that is not an error level        | [PHP][] (`PHP_ERROR_REPORTING`)                                       | `apache`, `fpm` |
+| displays PHP errors with PHP_DISPLAY_ERRORS=1 until the application turns display_errors off, as Yii does   | [PHP][] (`PHP_DISPLAY_ERRORS`)                                        | `apache`, `fpm` |
 | applies PHP_MEMORY_LIMIT to web requests                                                                    | [Configuration][], [PHP][]                                            | `apache`, `fpm` |
 | blocks the shell functions of PHP_DISABLE_FUNCTIONS in web requests, not in the CLI                         | [PHP][]                                                               | `apache`, `fpm` |
 | applies a custom PHP_DISABLE_FUNCTIONS to web requests                                                      | [PHP][]                                                               | `apache`, `fpm` |
@@ -281,11 +288,13 @@ Every test of this file applies to the `apache` flavor only.
 | keeps the Content-Security-Policy the application sends                               | [Apache and HTTPS][] (an application CSP takes precedence) |
 | adds upgrade-insecure-requests to the default Content-Security-Policy over HTTPS only | [Apache and HTTPS][] (default CSP)                         |
 | adds no cache lifetime to dynamic responses                                           | [Apache and HTTPS][] (dynamic JSON cache policy)           |
-| gives images, CSS and fonts a one-year cache lifetime by default, assets included     | [Apache and HTTPS][] (static cache lifetimes)              |
+| gives images, CSS, JavaScript and fonts a one-year cache lifetime by default          | [Apache and HTTPS][] (static cache lifetimes)              |
 | has browsers revalidate static files at APACHE_STATIC_CACHE_MAX_AGE=0, answering 304  | [Apache and HTTPS][] (static cache lifetimes)              |
-| gives images, CSS and fonts the cache lifetime set by APACHE_STATIC_CACHE_MAX_AGE     | [Apache and HTTPS][] (static cache lifetimes)              |
+| gives images, CSS, JavaScript and fonts the lifetime of APACHE_STATIC_CACHE_MAX_AGE   | [Apache and HTTPS][] (static cache lifetimes)              |
 | refuses an APACHE_STATIC_CACHE_MAX_AGE that is not a number of seconds, with a remedy | [Apache and HTTPS][] (static cache lifetimes)              |
 | keeps the one-year lifetime when APACHE_STATIC_CACHE_MAX_AGE is empty or removed      | [Apache and HTTPS][] (static cache lifetimes)              |
+| answers 304 to revalidations of Brotli and gzip answers, over HTTP/1.1 and HTTP/2     | [Apache and HTTPS][] (static cache lifetimes)              |
+| sends the default Content-Security-Policy and Permissions-Policy with single spaces   | [Apache and HTTPS][] (default CSP)                         |
 
 #### `logs-and-stop.bats`: logs and stopping
 
@@ -462,8 +471,9 @@ shaped like a Yii one, without dependencies, so Composer runs offline:
 - `composer.json`: an empty project.
 - `web/index.php` and `web/.htaccess`: the front controller and its rewrite rules. It answers every routed request with
   JSON describing the request, the user that ran it, `YII_ENV`, `YII_DEBUG` and the effective PHP settings; it runs
-  `slow.php` for `/slow`, for a web server that executes the entry script only, and raises a PHP warning with
-  `?warn=NAME`. The tests of the `fpm`, `cli` and `road-runner` flavors rename `web/` to `public/`.
+  `slow.php` for `/slow`, for a web server that executes the entry script only, raises a PHP warning with `?warn=NAME`,
+  and turns `display_errors` off first with `?display_errors=0`, as Yii's error handler does. The tests of the `fpm`,
+  `cli` and `road-runner` flavors rename `web/` to `public/`.
 - `web/responses.php`: answers with an application error, cookies or its own Content-Security-Policy on request, for the
   checks that Apache passes them through.
 - `web/slow.php`: answers after `?seconds=` (three by default) of sleeping, or of computing with `?busy=1`, which a

@@ -56,9 +56,9 @@ apache_configure() {
     static_cache_max_age="$(apache_static_cache_max_age)"
 
     if [[ "$static_cache_max_age" == 0 ]]; then
-        log INFO "Browsers revalidate images, CSS and fonts on every use (APACHE_STATIC_CACHE_MAX_AGE=0)"
+        log INFO "Browsers revalidate images, CSS, JavaScript and fonts on every use (APACHE_STATIC_CACHE_MAX_AGE=0)"
     elif [[ "$static_cache_max_age" != "$APACHE_DEFAULT_STATIC_CACHE_MAX_AGE" ]]; then
-        log INFO "Browsers may cache images, CSS and fonts for ${static_cache_max_age} seconds" \
+        log INFO "Browsers may cache images, CSS, JavaScript and fonts for ${static_cache_max_age} seconds" \
             "(APACHE_STATIC_CACHE_MAX_AGE)"
     fi
 

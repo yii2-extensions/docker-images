@@ -11,13 +11,15 @@ setup() {
 }
 
 # Copies the fixture (prepare_app) and adds a static file of each kind the cache lifetime tests request: a stylesheet in
-# web/css and one among the published assets, a JavaScript file, a PNG and an SVG image, a WOFF2 font and an HTML page.
+# web/css and one among the published assets, a JavaScript file and a JavaScript module, a PNG and an SVG image, a WOFF2
+# font and an HTML page.
 add_static_files() {
     prepare_app
     mkdir -p "${APP_DIR}/web/css" "${APP_DIR}/web/assets/abc123" "${APP_DIR}/web/images" "${APP_DIR}/web/fonts"
     echo 'body { color: black; }' >"${APP_DIR}/web/css/site.css"
     echo 'body { color: black; }' >"${APP_DIR}/web/assets/abc123/site.css"
     echo 'app();' >"${APP_DIR}/web/assets/abc123/app.js"
+    echo 'export default 1;' >"${APP_DIR}/web/assets/abc123/module.mjs"
     printf '\x89PNG\r\n\x1a\n' >"${APP_DIR}/web/images/logo.png"
     printf '<svg xmlns="http://www.w3.org/2000/svg"/>\n' >"${APP_DIR}/web/images/logo.svg"
     printf 'wOF2' >"${APP_DIR}/web/fonts/font.woff2"
@@ -85,15 +87,14 @@ cache_lifetime() {
     assert_not_contains "$(header_values Cache-Control "$headers")" "max-age"
 }
 
-@test "gives images, CSS and fonts a one-year cache lifetime by default, assets included" {
+@test "gives images, CSS, JavaScript and fonts a one-year cache lifetime by default" {
     add_static_files
     start_app
 
-    for path in /css/site.css /assets/abc123/site.css /images/logo.png /images/logo.svg /fonts/font.woff2; do
+    for path in /css/site.css /assets/abc123/site.css /assets/abc123/app.js /assets/abc123/module.mjs \
+        /images/logo.png /images/logo.svg /fonts/font.woff2; do
         assert_equal "max-age=31536000 31536000" "$(cache_lifetime "$path")" "Cache lifetime of ${path}"
     done
-    # Debian serves JavaScript as text/javascript, which has no lifetime; HTML has one of zero seconds
-    assert_equal none "$(cache_lifetime /assets/abc123/app.js)" "Cache lifetime of a JavaScript file"
     assert_equal "max-age=0 0" "$(cache_lifetime /page.html)" "Cache lifetime of an HTML page"
 }
 
@@ -101,12 +102,11 @@ cache_lifetime() {
     add_static_files
     start_app APACHE_STATIC_CACHE_MAX_AGE=0
 
-    assert_contains "$(docker logs "$APP" 2>&1)" "Browsers revalidate images, CSS and fonts on every use"
-    for path in /css/site.css /assets/abc123/site.css /images/logo.png /images/logo.svg /fonts/font.woff2; do
+    assert_contains "$(docker logs "$APP" 2>&1)" "Browsers revalidate images, CSS, JavaScript and fonts on every use"
+    for path in /css/site.css /assets/abc123/site.css /assets/abc123/app.js /assets/abc123/module.mjs \
+        /images/logo.png /images/logo.svg /fonts/font.woff2 /page.html; do
         assert_equal "max-age=0 0" "$(cache_lifetime "$path")" "Cache lifetime of ${path}"
     done
-    assert_equal none "$(cache_lifetime /assets/abc123/app.js)" "Cache lifetime of a JavaScript file"
-    assert_equal "max-age=0 0" "$(cache_lifetime /page.html)" "Cache lifetime of an HTML page"
 
     local headers etag modified
     headers="$(http_headers /css/site.css)"
@@ -123,11 +123,11 @@ cache_lifetime() {
     assert_equal 'body { color: navy; }' "$(http_get /css/site.css)"
 }
 
-@test "gives images, CSS and fonts the cache lifetime set by APACHE_STATIC_CACHE_MAX_AGE" {
+@test "gives images, CSS, JavaScript and fonts the lifetime of APACHE_STATIC_CACHE_MAX_AGE" {
     add_static_files
     start_app APACHE_STATIC_CACHE_MAX_AGE=03600
 
-    for path in /css/site.css /images/logo.png /fonts/font.woff2; do
+    for path in /css/site.css /assets/abc123/app.js /images/logo.png /fonts/font.woff2; do
         assert_equal "max-age=3600 3600" "$(cache_lifetime "$path")" "Cache lifetime of ${path}"
     done
     assert_equal "max-age=0 0" "$(cache_lifetime /page.html)" "Cache lifetime of an HTML page"
@@ -159,4 +159,64 @@ cache_lifetime() {
     # apache2ctl run through docker exec reads the restored value too
     run -0 docker exec "$APP" apache2ctl -t
     assert_contains "$output" "Syntax OK"
+}
+
+@test "answers 304 to revalidations of Brotli and gzip answers, over HTTP/1.1 and HTTP/2" {
+    add_static_files
+    # mod_deflate leaves a body of a few bytes as it is
+    for _ in {1..20}; do echo 'body { color: black; margin: 0; }'; done >"${APP_DIR}/web/css/site.css"
+    start_app APACHE_STATIC_CACHE_MAX_AGE=0
+
+    local scheme encoding answer etag modified what
+    local -a request
+    for scheme in http https; do
+        for encoding in br gzip; do
+            request=(/css/site.css --header "Accept-Encoding: ${encoding}")
+            if [[ "$scheme" == https ]]; then
+                request+=(--http2)
+            fi
+            what="${scheme}, ${encoding}"
+            answer="$("${scheme}_headers" "${request[@]}")"
+            etag="$(header_values ETag "$answer")"
+            modified="$(header_values Last-Modified "$answer")"
+            assert_equal "$encoding" "$(header_values Content-Encoding "$answer")" "Content-Encoding (${what})"
+            assert_contains "$etag" "-${encoding}\""
+
+            # A browser revalidates with both validators, and If-None-Match decides
+            assert_equal 304 "$("${scheme}_status" "${request[@]}" --header "If-None-Match: ${etag}" \
+                --header "If-Modified-Since: ${modified}")" "Status by ETag and Last-Modified (${what})"
+            assert_equal 304 "$("${scheme}_status" "${request[@]}" --header "If-None-Match: ${etag}")" \
+                "Status by ETag (${what})"
+            assert_equal 304 "$("${scheme}_status" "${request[@]}" --header "If-Modified-Since: ${modified}")" \
+                "Status by Last-Modified (${what})"
+            assert_contains "$(header_values Vary "$("${scheme}_headers" "${request[@]}" \
+                --header "If-None-Match: ${etag}")")" "Accept-Encoding"
+            # The ETag names one encoding: the same file in no encoding is answered in full
+            assert_equal 200 "$("${scheme}_status" /css/site.css --header "If-None-Match: ${etag}")" \
+                "Status by ETag without Accept-Encoding (${what})"
+        done
+    done
+    assert_equal 200 "$(http_status /css/site.css --header 'Accept-Encoding: br' --header "If-None-Match: ${etag}")" \
+        "Status by the ETag of gzip with Accept-Encoding: br"
+
+    # A changed stylesheet reaches the browser at its next revalidation
+    etag="$(header_values ETag "$(http_headers /css/site.css --header 'Accept-Encoding: br')")"
+    echo 'body { color: navy; }' >"${APP_DIR}/web/css/site.css"
+    assert_equal 200 "$(http_status /css/site.css --header 'Accept-Encoding: br' --header "If-None-Match: ${etag}")" \
+        "Status after a change"
+    assert_equal 'body { color: navy; }' "$(http_get /css/site.css --compressed --header 'Accept-Encoding: br')"
+}
+
+@test "sends the default Content-Security-Policy and Permissions-Policy with single spaces" {
+    start_app
+
+    local headers csp permissions
+    for headers in "$(http_headers /responses.php)" "$(https_headers /responses.php)"; do
+        csp="$(header_values Content-Security-Policy "$headers")"
+        permissions="$(header_values Permissions-Policy "$headers")"
+        assert_contains "$csp" "default-src 'self'; script-src 'self' 'unsafe-inline' 'unsafe-eval'; style-src"
+        assert_not_contains "$csp" "  "
+        assert_contains "$permissions" "accelerometer=(), autoplay=(), bluetooth=()"
+        assert_not_contains "$permissions" "  "
+    done
 }

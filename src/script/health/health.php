@@ -15,8 +15,9 @@ $health = [
     'checks' => [],
 ];
 
-foreach (['pdo', 'intl', 'opcache'] as $extension) {
-    $health['checks']['ext_' . $extension] = extension_loaded($extension) ? 'ok' : 'missing';
+// Check name => extension name: OPcache is a Zend extension and registers as "Zend OPcache" in every PHP version
+foreach (['pdo' => 'pdo', 'intl' => 'intl', 'opcache' => 'Zend OPcache'] as $check => $extension) {
+    $health['checks']['ext_' . $check] = extension_loaded($extension) ? 'ok' : 'missing';
 }
 
 echo json_encode($health, JSON_PRETTY_PRINT);

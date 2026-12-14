@@ -132,6 +132,15 @@ variant_extensions() {
     assert_contains "$output" "Remedy:"
 }
 
+@test "displays PHP errors with PHP_DISPLAY_ERRORS=1 until the application turns display_errors off, as Yii does" {
+    only_for_flavors apache fpm
+    start_app PHP_DISPLAY_ERRORS=1
+
+    assert_contains "$(http_get '/site/index?warn=shown')" "fixture warning shown"
+    assert_json "$(http_get '/site/index?warn=hidden&display_errors=0')" \
+        '.fixture == "ok" and .ini.display_errors == "0"'
+}
+
 @test "applies PHP_MEMORY_LIMIT to web requests" {
     only_for_flavors apache fpm
 
