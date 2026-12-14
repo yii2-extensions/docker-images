@@ -32,6 +32,7 @@ echo json_encode(
         'fixture' => 'ok',
         'method' => $_SERVER['REQUEST_METHOD'] ?? '',
         'uri' => $_SERVER['REQUEST_URI'] ?? '',
+        'body' => (string) file_get_contents('php://input'),
         'path_info' => $_SERVER['PATH_INFO'] ?? '',
         'script_name' => $_SERVER['SCRIPT_NAME'] ?? '',
         'https' => ($_SERVER['HTTPS'] ?? '') === 'on',

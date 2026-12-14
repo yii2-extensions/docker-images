@@ -145,7 +145,7 @@ prepare_app_without_rewrite_rules() {
 
     for method in POST PUT PATCH DELETE; do
         assert_json "$(http_get /site/about/ --request "$method" --data a=1)" \
-            ".method == \"${method}\" and .uri == \"/site/about/\""
+            ".method == \"${method}\" and .uri == \"/site/about/\" and .body == \"a=1\""
     done
 }
 

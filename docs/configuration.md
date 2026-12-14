@@ -268,10 +268,12 @@ The default configuration preserves application cookie attributes, error respons
 The default CSP upgrades insecure resources on HTTPS responses only; an application-supplied CSP takes precedence.
 
 Paths that are neither a file nor a directory reach the entry script `index.php`, unless the application's own
-`.htaccess` in the document root has rewrite rules, which replace these (`RewriteOptions Inherit` there keeps them). A
-`GET` or `HEAD` request for such a path that ends in a slash is redirected with status 301 to the same URL path without
-the slash, the query string kept; other methods reach the application as sent, body included. A path after the name of a
-PHP file, such as `/index.php/site/about` (Yii's URLs with `showScriptName`), runs that file with the rest as
+`.htaccess` in the document root has rewrite rules, which replace these. `RewriteOptions Inherit` in that file runs the
+image's rules after the file's own: a front-controller rule in the file then answers a routed path first, so the
+redirect below never runs for it, and an application that keeps such a rule and wants the redirect writes its own before
+it. A `GET` or `HEAD` request for such a path that ends in a slash is redirected with status 301 to the same URL path
+without the slash, the query string kept; other methods reach the application as sent, body included. A path after the
+name of a PHP file, such as `/index.php/site/about` (Yii's URLs with `showScriptName`), runs that file with the rest as
 `PATH_INFO`; a file that is not PHP is never run, whatever follows its name.
 
 Static files get explicit cache lifetimes by type, wherever they are in the document root. Images (JPEG, GIF, PNG, WebP,
@@ -286,9 +288,12 @@ and its modification time, which editing a file in place does not change, unless
 the URLs (`appendTimestamp`). With `0`, these types get `max-age=0`, as HTML pages do, so browsers ask again at every
 use with `If-None-Match` and `If-Modified-Since`, and receive a changed file at once. Apache answers `304 Not Modified`
 without a body while the file is unchanged, also for the types it compresses (CSS, JavaScript, SVG): the `ETag` of a
-compressed answer ends in `-br` or `-gzip`, and Apache matches it when the request accepts that encoding. An unset or
-empty value takes the default, also when the variable is removed from the container environment; the entrypoint stops
-with an error and a remedy when it is not a whole number of seconds from `0` to `2147483647`, the largest Apache reads.
+compressed answer ends in `-br` or `-gzip`, and Apache matches it when the request accepts that encoding. To do so it
+removes that ending from `If-None-Match` before the request is handled, for PHP as well, so a validator the application
+sets on a compressed answer (Yii's `HttpCache`) matches too; an application whose own `ETag` ends in `-br"` or `-gzip"`
+on an answer that is not compressed receives it without that ending and answers in full. An unset or empty value takes
+the default, also when the variable is removed from the container environment; the entrypoint stops with an error and a
+remedy when it is not a whole number of seconds from `0` to `2147483647`, the largest Apache reads.
 
 JSON access logs keep their field names and numeric types. Valid UTF-8 is preserved; bytes outside valid UTF-8 sequences
 are represented as `\u00HH`, one code point per original byte. Literal backslashes remain literal. Encoding runs inside

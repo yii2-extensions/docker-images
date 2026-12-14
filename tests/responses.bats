@@ -194,6 +194,9 @@ cache_lifetime() {
             # The ETag names one encoding: the same file in no encoding is answered in full
             assert_equal 200 "$("${scheme}_status" /css/site.css --header "If-None-Match: ${etag}")" \
                 "Status by ETag without Accept-Encoding (${what})"
+            # ... and so is a request that refuses that encoding with q=0
+            assert_equal 200 "$("${scheme}_status" /css/site.css --header "Accept-Encoding: ${encoding};q=0" \
+                --header "If-None-Match: ${etag}")" "Status by ETag with ${encoding};q=0 (${what})"
         done
     done
     assert_equal 200 "$(http_status /css/site.css --header 'Accept-Encoding: br' --header "If-None-Match: ${etag}")" \

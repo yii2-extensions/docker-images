@@ -77,12 +77,13 @@ mechanics (starting a container, waiting until it is ready, sending a request, c
 as statements.
 
 Requirements: Bash, Docker with a local rootful Linux daemon without user-namespace remapping (Docker Engine 25 or newer
-for the health start interval), curl, jq and bats-core 1.5 or newer (package `bats` on Debian, Ubuntu and Arch Linux,
-`bats-core` on Homebrew). Run them as a non-root user: they compare the owners of the files a container creates in a
-bind-mounted project with that user. The image must exist locally; nothing is pushed or published, and the only image
-pulled is the web server that the tests of an `fpm` image put in front of it, `nginx/nginx-unprivileged` pinned by
-digest in `tests/run.sh`, when it is not local yet (`CONTRACT_WEB_IMAGE` selects another). The tests of a `road-runner`
-image install the Composer packages of their RoadRunner worker from Packagist once per run, so they need network access.
+for the health start interval), curl with HTTP/2 and Brotli support (`HTTP2` and `brotli` among the features of
+`curl --version`), jq and bats-core 1.5 or newer (package `bats` on Debian, Ubuntu and Arch Linux, `bats-core` on
+Homebrew). Run them as a non-root user: they compare the owners of the files a container creates in a bind-mounted
+project with that user. The image must exist locally; nothing is pushed or published, and the only image pulled is the
+web server that the tests of an `fpm` image put in front of it, `nginx/nginx-unprivileged` pinned by digest in
+`tests/run.sh`, when it is not local yet (`CONTRACT_WEB_IMAGE` selects another). The tests of a `road-runner` image
+install the Composer packages of their RoadRunner worker from Packagist once per run, so they need network access.
 
 Build an image and run the whole suite against it:
 
