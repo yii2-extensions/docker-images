@@ -8,20 +8,20 @@
 #   road-runner  RoadRunner serving HTTP on port 8080 through PHP worker processes
 #   frankenphp   FrankenPHP serving HTTP on port 8080, in classic or worker mode
 #
-# Variants: full (testing), dev (development), prod (production), selected with BUILD_TYPE.
+# Variants: dev (development), prod (production), selected with BUILD_TYPE.
 # docker-bake.hcl builds one target per flavor, PHP version and variant.
 #
 # Build flow:
-#   ext-base -> ext-prod -> ext-dev -> ext-full   PHP, packages and extensions of each variant, shared by the flavors
-#                                                 built on the upstream PHP image
+#   upstream-php, upstream-frankenphp             the upstream image of the extension stages, selected with
+#                                                 PHP_UPSTREAM: the PHP-FPM image, or for the frankenphp flavor the
+#                                                 FrankenPHP image, whose binary is linked against its thread-safe PHP
+#   ext-base -> ext-prod -> ext-dev               packages, the extensions of every variant, then those of dev and
+#                                                 Node.js; shared by the flavors built on the same upstream image
 #   php-rootfs                                    fpm and cli root filesystem: toolchain purged, result verified
 #   road-runner-rootfs                            the same plus the sockets extension, for the road-runner flavor
 #   apache-packages                               Apache and supervisord on top of the extensions
 #   apache-json                                   native JSON log module, compiled against that Apache
 #   apache-rootfs                                 apache root filesystem: toolchain and Apache SDK purged, verified
-#   frankenphp-ext-base -> ... -> frankenphp-ext-full
-#                                                 the same extension stages on the upstream FrankenPHP image, whose
-#                                                 thread-safe PHP the FrankenPHP binary is linked against
 #   frankenphp-rootfs                             frankenphp root filesystem: toolchain purged, file capability removed
 #   php-env -> fpm-env                            environment and labels shared by the flavors (metadata, no layer)
 #   apache, fpm, cli, road-runner, frankenphp     the root filesystem as one layer, then small configuration layers
@@ -43,10 +43,13 @@ ARG PHP_VERSION=8.5
 # Upstream tag prefix, differs from PHP_VERSION for release candidates (for example 8.6-rc)
 ARG PHP_BASE_TAG=${PHP_VERSION}
 
-# Extension lists, overridable per PHP version from docker-bake.hcl
-ARG PHP_EXTENSIONS_PROD="@composer apcu bcmath gd imagick intl opcache pcntl pdo_mysql pdo_pgsql redis zip"
-ARG PHP_EXTENSIONS_DEV="memcached mongodb soap xdebug yaml"
-ARG PHP_EXTENSIONS_FULL="oci8 pdo_oci pdo_sqlsrv sqlsrv tidy"
+# Extension lists, overridable per PHP version from docker-bake.hcl: those of every variant, and those dev adds
+ARG PHP_EXTENSIONS="@composer apcu bcmath gd imagick intl opcache pcntl pdo_mysql pdo_pgsql redis zip"
+ARG PHP_EXTENSIONS_DEV="xdebug"
+
+# Upstream image of the extension stages: php (the PHP-FPM image) or frankenphp (the FrankenPHP image, which the
+# frankenphp flavor needs); docker-bake.hcl passes frankenphp for that flavor.
+ARG PHP_UPSTREAM=php
 
 # RoadRunner release of the road-runner flavor; docker-bake.hcl passes its ROADRUNNER_VERSION, keep both the same.
 # Dependabot does not track an image reference built from an argument.
@@ -67,9 +70,19 @@ FROM node:24-trixie-slim AS node
 FROM ghcr.io/roadrunner-server/roadrunner:${ROADRUNNER_VERSION} AS roadrunner
 
 #------------------------------------------------------------------------------
-# Base: the upstream PHP-FPM image, which also holds the PHP command line, with the packages every flavor needs
+# Upstream images of the extension stages, one per PHP_UPSTREAM value; a build pulls only the one it selects
 #------------------------------------------------------------------------------
-FROM php:${PHP_BASE_TAG}-fpm-trixie AS ext-base
+# The PHP-FPM image, which also holds the PHP command line: apache, fpm, cli and road-runner
+FROM php:${PHP_BASE_TAG}-fpm-trixie AS upstream-php
+
+# The FrankenPHP image, whose binary is linked against the thread-safe PHP of that image (built from
+# php:<PHP>-zts-trixie, php:8.6-cli-trixie for 8.6): frankenphp
+FROM dunglas/frankenphp:${FRANKENPHP_VERSION}-php${PHP_BASE_TAG}-trixie AS upstream-frankenphp
+
+#------------------------------------------------------------------------------
+# Base: the upstream image with the packages every flavor needs
+#------------------------------------------------------------------------------
+FROM upstream-${PHP_UPSTREAM} AS ext-base
 
 # Set shell options for better error handling
 SHELL ["/bin/bash", "-o", "pipefail", "-c"]
@@ -92,11 +105,11 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     && apt-get clean \
     && rm -rf /var/lib/apt/lists/*
 
-# Layer 02: Install php-extension-installer tool
+# Layer 02: Install php-extension-installer tool (the FrankenPHP image ships its own, replaced by the same release)
 COPY --from=installer /usr/bin/install-php-extensions /usr/local/bin/
 
 #------------------------------------------------------------------------------
-# Production Extensions
+# Extensions of every variant
 #------------------------------------------------------------------------------
 FROM ext-base AS ext-prod
 
@@ -109,14 +122,14 @@ ARG IPE_GD_WITHOUTAVIF=1
 ARG SOURCE_DATE_EPOCH
 
 # Extension list, default declared before the first stage
-ARG PHP_EXTENSIONS_PROD
+ARG PHP_EXTENSIONS
 
-# Layer 03: Production extensions
+# Layer 03: Extensions of every variant
 # hadolint ignore=SC2086
-RUN install-php-extensions ${PHP_EXTENSIONS_PROD}
+RUN install-php-extensions ${PHP_EXTENSIONS}
 
 #------------------------------------------------------------------------------
-# Development Extensions
+# Development additions
 #------------------------------------------------------------------------------
 FROM ext-prod AS ext-dev
 
@@ -124,7 +137,7 @@ ARG DEBIAN_FRONTEND=noninteractive
 ARG PHP_EXTENSIONS_DEV
 ARG SOURCE_DATE_EPOCH
 
-# Layer 04: Development extensions
+# Layer 04: Extensions of dev only (Xdebug); an empty list installs nothing
 # hadolint ignore=SC2086
 RUN install-php-extensions ${PHP_EXTENSIONS_DEV}
 
@@ -133,19 +146,6 @@ COPY --from=node /usr/local/bin/node /usr/local/bin/node
 COPY --from=node /usr/local/lib/node_modules/npm /usr/local/lib/node_modules/npm
 RUN ln -s ../lib/node_modules/npm/bin/npm-cli.js /usr/local/bin/npm \
     && ln -s ../lib/node_modules/npm/bin/npx-cli.js /usr/local/bin/npx
-
-#------------------------------------------------------------------------------
-# Full Testing Extensions
-#------------------------------------------------------------------------------
-FROM ext-dev AS ext-full
-
-ARG DEBIAN_FRONTEND=noninteractive
-ARG PHP_EXTENSIONS_FULL
-ARG SOURCE_DATE_EPOCH
-
-# Layer 06: Full extensions (Oracle Instant Client and Microsoft ODBC Driver 18 are installed by the installer)
-# hadolint ignore=SC2086
-RUN install-php-extensions ${PHP_EXTENSIONS_FULL}
 
 #==============================================================================
 # Root filesystem of the fpm and cli flavors
@@ -259,72 +259,9 @@ RUN --mount=type=bind,source=src/script/rootfs.sh,target=/mnt/rootfs \
     bash /mnt/rootfs verify
 
 #==============================================================================
-# Extensions of the frankenphp flavor: the steps of ext-base to ext-full on the upstream FrankenPHP image, whose binary
-# is linked against the thread-safe PHP of that image (built from php:<PHP>-zts-trixie, php:8.6-cli-trixie for 8.6).
-# A chain of its own, so the stages and cache keys of the chain above stay as they are.
+# Root filesystem of the frankenphp flavor: the extension stages on the FrankenPHP image (PHP_UPSTREAM=frankenphp)
 #==============================================================================
-FROM dunglas/frankenphp:${FRANKENPHP_VERSION}-php${PHP_BASE_TAG}-trixie AS frankenphp-ext-base
-
-SHELL ["/bin/bash", "-o", "pipefail", "-c"]
-
-ARG DEBIAN_FRONTEND=noninteractive
-
-# No GNU build ID in what the following stages link, as in ext-base
-ENV LDFLAGS="-Wl,--build-id=none"
-
-# Layer 01: Runtime packages, and the auto-installed package list the toolchain purge restores, as in ext-base
-RUN apt-get update && apt-get install -y --no-install-recommends \
-    ca-certificates \
-    curl \
-    openssl \
-    && apt-mark showauto >/usr/src/apt-auto-packages.txt \
-    && apt-get clean \
-    && rm -rf /var/lib/apt/lists/*
-
-# Layer 02: Install php-extension-installer tool, the release the other flavors use instead of the image's own
-COPY --from=installer /usr/bin/install-php-extensions /usr/local/bin/
-
-FROM frankenphp-ext-base AS frankenphp-ext-prod
-
-ARG DEBIAN_FRONTEND=noninteractive
-ARG IPE_GD_WITHOUTAVIF=1
-ARG SOURCE_DATE_EPOCH
-ARG PHP_EXTENSIONS_PROD
-
-# Layer 03: Production extensions
-# hadolint ignore=SC2086
-RUN install-php-extensions ${PHP_EXTENSIONS_PROD}
-
-FROM frankenphp-ext-prod AS frankenphp-ext-dev
-
-ARG DEBIAN_FRONTEND=noninteractive
-ARG PHP_EXTENSIONS_DEV
-ARG SOURCE_DATE_EPOCH
-
-# Layer 04: Development extensions
-# hadolint ignore=SC2086
-RUN install-php-extensions ${PHP_EXTENSIONS_DEV}
-
-# Layer 05: Node.js and npm for front-end assets
-COPY --from=node /usr/local/bin/node /usr/local/bin/node
-COPY --from=node /usr/local/lib/node_modules/npm /usr/local/lib/node_modules/npm
-RUN ln -s ../lib/node_modules/npm/bin/npm-cli.js /usr/local/bin/npm \
-    && ln -s ../lib/node_modules/npm/bin/npx-cli.js /usr/local/bin/npx
-
-FROM frankenphp-ext-dev AS frankenphp-ext-full
-
-ARG DEBIAN_FRONTEND=noninteractive
-ARG PHP_EXTENSIONS_FULL
-ARG SOURCE_DATE_EPOCH
-
-# Layer 06: Full extensions
-# hadolint ignore=SC2086
-RUN install-php-extensions ${PHP_EXTENSIONS_FULL}
-
-#==============================================================================
-# Root filesystem of the frankenphp flavor
-#==============================================================================
-FROM frankenphp-ext-${BUILD_TYPE} AS frankenphp-rootfs
+FROM ext-${BUILD_TYPE} AS frankenphp-rootfs
 
 ARG BUILD_TYPE
 ARG DEBIAN_FRONTEND=noninteractive
@@ -348,8 +285,12 @@ RUN --mount=type=bind,source=src/script/rootfs.sh,target=/mnt/rootfs \
 # can bind ports 80 and 443: with it the kernel refuses to run the binary under --cap-drop ALL or no-new-privileges,
 # and the image listens on port 8080. Removed here, in the stage the image copies as one layer, it costs no copy of
 # the 60 MB binary. Then the upstream files this image replaces or does not use: its Caddyfile, its demo application
-# and the Caddy directories /config and /data (XDG_CONFIG_HOME and XDG_DATA_HOME point to /tmp instead).
-RUN setcap -r /usr/local/bin/frankenphp \
+# and the Caddy directories /config and /data (XDG_CONFIG_HOME and XDG_DATA_HOME point to /tmp instead). A build without
+# PHP_UPSTREAM=frankenphp has no binary and stops here.
+RUN if [ ! -x /usr/local/bin/frankenphp ]; then \
+        echo 'No FrankenPHP binary: build with PHP_UPSTREAM=frankenphp.' >&2 && exit 1; \
+    fi \
+    && setcap -r /usr/local/bin/frankenphp \
     && test -z "$(getcap /usr/local/bin/frankenphp)" \
     && frankenphp version \
     && rm -rf /app/public /config /data /etc/frankenphp/Caddyfile

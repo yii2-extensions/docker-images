@@ -41,8 +41,8 @@ variant="$(docker image inspect --format '{{index .Config.Labels "io.github.yii2
 if [[ -z "$variant" ]]; then
     variant="$(docker image inspect --format '{{index .Config.Labels "build.type"}}' "$image")"
 fi
-[[ "$variant" == prod || "$variant" == dev || "$variant" == full ]] || {
-    echo 'Expected an image with an io.github.yii2-extensions.build.type or build.type label.' >&2
+[[ "$variant" == prod || "$variant" == dev ]] || {
+    echo 'Expected a prod or dev image (io.github.yii2-extensions.build.type or build.type label).' >&2
     exit 1
 }
 # The checks below talk HTTP and HTTPS to Apache; images before the flavor label are all apache images.
@@ -140,7 +140,7 @@ PY
 docker exec "$container" healthcheck
 docker exec "$container" apache2ctl configtest
 docker exec "$container" php -r 'exit(extension_loaded("pdo") && extension_loaded("intl") ? 0 : 1);'
-# PHP 8.6 images ship without the extensions that have no release for it yet: Xdebug, pdo_oci, sqlsrv and pdo_sqlsrv.
+# PHP 8.6 images ship without Xdebug, which has no release for it yet.
 php_minor="$(docker exec "$container" php -r 'echo PHP_MAJOR_VERSION, ".", PHP_MINOR_VERSION;')"
 if [[ "$variant" == prod ]]; then
     docker exec "$container" sh -c '! command -v node'
@@ -149,12 +149,6 @@ else
     docker exec "$container" npm --version
     if [[ "$php_minor" != 8.6 ]]; then
         docker exec "$container" php -r 'exit(extension_loaded("xdebug") ? 0 : 1);'
-    fi
-fi
-if [[ "$variant" == full ]]; then
-    docker exec "$container" php -r 'exit(extension_loaded("oci8") ? 0 : 1);'
-    if [[ "$php_minor" != 8.6 ]]; then
-        docker exec "$container" php -r 'exit(extension_loaded("pdo_oci") && extension_loaded("sqlsrv") && extension_loaded("pdo_sqlsrv") ? 0 : 1);'
     fi
 fi
 [[ "$(docker exec "$container" id -u)" == "$(id -u)" ]]

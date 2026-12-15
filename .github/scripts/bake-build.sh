@@ -20,7 +20,8 @@
 # Every target is built into or pushed to the image repository its bake file names (bake-targets.sh): one per flavor
 # since the flavors, IMAGE before. The registry build cache of the PHP version and platform lives in a package of its
 # own, `buildcache` next to IMAGE (bake-targets.sh), so that the image packages list image tags only; it is written by
-# the full target of IMAGE, whose stages hold every extension the flavors share.
+# the largest variant of IMAGE, whose stages hold every extension the flavors share: `dev`, or `full` in a bake file of
+# a v2 release, which the weekly rebuild builds until a later release replaces it.
 #
 # Building and pushing are retried, so a transient network failure (PECL, Debian mirrors, registries) does not fail
 # the job; BuildKit keeps the completed layers and runs a failed step again from a clean snapshot.
@@ -28,14 +29,14 @@
 # Environment:
 #   BAKE_PHP            PHP version, as in the PHP_VERSION build arg (for example `8.5`).
 #   BAKE_PLATFORM       Target platform (for example `linux/arm64`).
-#   BAKE_CACHE_WRITE    `true` to export the registry build cache of the `full` image of IMAGE (build mode only).
+#   BAKE_CACHE_WRITE    `true` to export the registry build cache of the largest variant of IMAGE (build mode only).
 #   BAKE_CACHE_REPOSITORY
 #                       Repository of the registry build cache, default `buildcache` next to IMAGE.
 #   BAKE_LOAD           `true` to load the built images into the local Docker image store (build mode only).
 #   BAKE_METADATA_FILE  Metadata file to write (digest only).
 #   BAKE_ATTEMPTS       Attempts for the build or the push (digest), default 3.
 #   BAKE_RETRY_DELAY    Seconds before the first retry, doubled for each further retry, default 30.
-#   IMAGE               Repository of the apache images, whose `full` target writes the build cache; also the image
+#   IMAGE               Repository of the apache images, whose largest variant writes the build cache; also the image
 #                       repository of a bake file from before the flavors, which reads it.
 #   NAMESPACE, VERSION, RELEASE, CREATED, REVISION, SOURCE_DATE_EPOCH are read by docker-bake.hcl itself.
 set -euo pipefail
@@ -88,9 +89,12 @@ mapfile -t targets < <(jq -r --arg php "$BAKE_PHP" \
     '.target | to_entries[] | select(.value.args.PHP_VERSION == $php) | .key' <<<"$bake_json" | sort)
 [[ ${#targets[@]} -gt 0 ]] || die "No '${mode}' target for PHP ${BAKE_PHP}."
 
-# The full target of IMAGE holds every extension stage; another full target only when it has none.
-full_target="$(jq -r --arg php "$BAKE_PHP" --arg cache "$IMAGE" "${BAKE_JQ_REPOSITORY}"'
-    [.target | to_entries[] | select(.value.args.PHP_VERSION == $php and .value.args.BUILD_TYPE == "full")]
+# The largest variant holds every extension stage: full where the bake file still has it (a v2 release), else dev. Its
+# target of IMAGE first, another flavor's only when IMAGE has none.
+cache_target="$(jq -r --arg php "$BAKE_PHP" --arg cache "$IMAGE" "${BAKE_JQ_REPOSITORY}"'
+    [.target | to_entries[] | select(.value.args.PHP_VERSION == $php)] as $targets
+    | [$targets[] | select(.value.args.BUILD_TYPE == "full")] as $full
+    | (if $full != [] then $full else [$targets[] | select(.value.args.BUILD_TYPE == "dev")] end)
     | (map(select(.value | repository == $cache)) + .) | first | .key // empty
 ' <<<"$bake_json")"
 
@@ -116,10 +120,10 @@ if [[ "$mode" == build ]]; then
     done
     # Cache export is network I/O too, so it belongs to the retried build.
     if [[ "${BAKE_CACHE_WRITE:-false}" == true ]]; then
-        if [[ -n "$full_target" ]]; then
-            build_args+=(--set "${full_target}.cache-to=type=registry,ref=${cache_ref},mode=max,image-manifest=true,oci-mediatypes=true")
+        if [[ -n "$cache_target" ]]; then
+            build_args+=(--set "${cache_target}.cache-to=type=registry,ref=${cache_ref},mode=max,image-manifest=true,oci-mediatypes=true")
         else
-            printf '::warning::No full target for PHP %s; build cache is not exported.\n' "$BAKE_PHP"
+            printf '::warning::No dev or full target for PHP %s; build cache is not exported.\n' "$BAKE_PHP"
         fi
     fi
     bake_with_retry "Build of PHP ${BAKE_PHP} on ${BAKE_PLATFORM}" "${build_args[@]}" "${targets[@]}"

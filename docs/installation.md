@@ -33,11 +33,11 @@ docker buildx version
 Read the [flavor](../README.md#flavors), [tag](../README.md#tags) and [variant](../README.md#variants) tables. Each
 flavor is its own package with the same tags: `ghcr.io/yii2-extensions/apache`, `ghcr.io/yii2-extensions/fpm`,
 `ghcr.io/yii2-extensions/cli`, `ghcr.io/yii2-extensions/road-runner` and `ghcr.io/yii2-extensions/frankenphp`. PHP 8.3,
-8.4, 8.5 and 8.6 have `prod`, `dev` and `full` variants; the PHP 8.6 images, published from v2.7.0, are thread-safe
-(ZTS) and have fewer extensions, without Xdebug (see the variant table), and the `frankenphp` images are thread-safe in
-every PHP version. `latest` currently selects PHP 8.5 `prod`, which skips Composer at startup and is not the development
-default. The `fpm` and `cli` packages exist from v2.6.0, the `road-runner` package from v2.8.0, the `frankenphp` package
-from v2.10.0.
+8.4, 8.5 and 8.6 have `prod` and `dev` variants; the PHP 8.6 images, published from v2.7.0, are thread-safe (ZTS) and
+have fewer extensions, without Xdebug (see the variant table), and the `frankenphp` images are thread-safe in every PHP
+version. `latest` currently selects PHP 8.5 `prod`, which skips Composer at startup and is not the development default.
+The `fpm` and `cli` packages exist from v2.6.0, the `road-runner` package from v2.8.0, the `frankenphp` package from
+v2.10.0.
 
 ```bash
 docker buildx imagetools inspect ghcr.io/yii2-extensions/apache:8.5-debian-dev-v2.0.0

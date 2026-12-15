@@ -75,7 +75,7 @@ not verify stable-image provenance or exclude derived images.
 For an actual application, follow the usage and testing guides: request an application route as well as `/health`,
 verify writable state, then run only the application's defined checks. `/health` can pass without a working Yii
 application or database. `PHP_*` pool settings need a Web request check; CLI PHP has its own INI. Xdebug coverage
-requires `dev`/`full` plus the application's test runner. Separate direct helper results from native skill activation.
+requires `dev` plus the application's test runner. Separate direct helper results from native skill activation.
 
 ## Intended behavior
 

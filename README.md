@@ -78,7 +78,7 @@ v2.7.0. The `road-runner` package starts with v2.8.0, the `frankenphp` package w
 - PHP versions: `8.3`, `8.4`, `8.5`, `8.6`. The PHP 8.6 images are thread-safe (ZTS), as upstream builds every PHP 8.6
   image, and have fewer extensions (see [Variants](#variants)); PHP 8.3 to 8.5 are not thread-safe (NTS), except in the
   `frankenphp` flavor, which is thread-safe in every version.
-- Variants: `prod`, `dev`, `full`.
+- Variants: `prod`, `dev`.
 
 Rolling tags move when the release workflow rebuilds them; an existing container does not update itself. Pull the
 selected tag and recreate your container to use a newer image. Use a frozen release tag, or pin the registry digest of a
@@ -140,7 +140,7 @@ The images carry these labels, readable with `docker image inspect --format '{{j
 | `org.opencontainers.image.created`, `revision`                     | Build time and source commit, on every image built by CI.                                 |
 | `org.opencontainers.image.base.name`                               | Upstream image the build starts from, such as `php:8.5-fpm-trixie`.                       |
 | `io.github.yii2-extensions.flavor`                                 | `apache`, `fpm`, `cli`, `road-runner` or `frankenphp`.                                    |
-| `io.github.yii2-extensions.php.version`, `build.type`              | PHP version (`8.5`) and variant (`prod`, `dev`, `full`).                                  |
+| `io.github.yii2-extensions.php.version`, `build.type`              | PHP version (`8.5`) and variant (`prod`, `dev`).                                          |
 | `io.github.yii2-extensions.debian.version`                         | `trixie`.                                                                                 |
 | `io.github.yii2-extensions.apache.version`                         | `2.4`, in the `apache` flavor only.                                                       |
 | `io.github.yii2-extensions.roadrunner.version`                     | RoadRunner release of the `rr` binary, such as `3.4.0`, in the `road-runner` flavor only. |
@@ -288,8 +288,8 @@ nginx and PHP-FPM must see the application at the same path, here the default `A
 names the script file to run: when you move it with `APP_BASE_DIR` or `APP_PUBLIC_DIR`, change the mounts and `root`
 with it. Keep port 9000 on the Compose network and never publish it: FastCGI runs any PHP file its client names. The
 server block passes the entry script only, so PHP-FPM's ping and status pages stay out of reach over HTTP. Composer
-installs the dependencies at startup in `dev` and `full` as in the `apache` flavor, and `/app/runtime`,
-`/app/public/assets` and `/app/public/uploads` belong to the `user:` you set.
+installs the dependencies at startup in `dev` as in the `apache` flavor, and `/app/runtime`, `/app/public/assets` and
+`/app/public/uploads` belong to the `user:` you set.
 
 ### RoadRunner
 
@@ -395,29 +395,27 @@ and exits; any other command ends at once. A job that may take longer than ten s
 
 ## Variants
 
-Every flavor has the three variants, with the same extensions, tools and PHP settings.
+Every flavor has the two variants, with the same extensions, tools and PHP settings. `dev` loads the extensions of
+`prod` and adds Xdebug, Node.js and npm, with the development PHP settings. Other extensions, such as the Oracle and SQL
+Server drivers, are [optional](#optional-extensions).
 
-| Variant | PHP extensions                                                                    | Tools                                                                      |
-| ------- | --------------------------------------------------------------------------------- | -------------------------------------------------------------------------- |
-| `prod`  | apcu, bcmath, gd, imagick, intl, opcache, pcntl, pdo_mysql, pdo_pgsql, redis, zip | Composer                                                                   |
-| `dev`   | `prod` plus memcached, mongodb, soap, xdebug, yaml                                | Composer, Node.js 24, npm                                                  |
-| `full`  | `dev` plus oci8, pdo_oci, pdo_sqlsrv, sqlsrv, tidy                                | Composer, Node.js 24, npm, Oracle Instant Client, Microsoft ODBC Driver 18 |
+| Variant | PHP extensions                                                                    | Tools                     |
+| ------- | --------------------------------------------------------------------------------- | ------------------------- |
+| `prod`  | apcu, bcmath, gd, imagick, intl, opcache, pcntl, pdo_mysql, pdo_pgsql, redis, zip | Composer                  |
+| `dev`   | `prod` plus xdebug                                                                | Composer, Node.js 24, npm |
 
 - `prod`: OPcache without timestamp validation and with the tracing JIT, session cookies restricted to HTTPS
   (`session.cookie_secure`) and `SameSite=Strict`, `assert()` calls compiled out (`zend.assertions=-1`), no Composer
   install at startup by default.
 - `dev`: OPcache revalidates files on every request, JIT disabled, Xdebug loaded, `assert()` calls executed
   (`zend.assertions=1`).
-- `full`: `dev` plus the Oracle and SQL Server drivers, JIT disabled and assertions executed as in `dev` (Xdebug is
-  loaded); intended for test suites that cover every database driver.
 
 The `frankenphp` flavor serves its requests without the JIT in every variant, and with Xdebug a worker of its worker
 mode is debugged at its boot only; see [FrankenPHP](docs/configuration.md#frankenphp).
 
 The PHP 8.6 images add mbstring, which PHP 8.6 no longer bundles, and leave out the extensions whose latest release does
-not build on PHP 8.6 yet: apcu, imagick and redis (`prod`), memcached, xdebug and yaml (`dev`), pdo_oci, pdo_sqlsrv and
-sqlsrv (`full`). Their 8.6 `dev` and `full` images therefore have no Xdebug. Each one returns when its release supports
-PHP 8.6; `docker-bake.hcl` names the release and the upstream issue of each.
+not build on PHP 8.6 yet: apcu, imagick, redis and xdebug. Their 8.6 `dev` images therefore have no Xdebug. Each one
+returns when its release supports PHP 8.6; `docker-bake.hcl` names the release and the upstream issue of each.
 
 Compressed size of the PHP 8.5 images:
 
@@ -425,7 +423,6 @@ Compressed size of the PHP 8.5 images:
 | ------- | --------- | --------- |
 | `prod`  | 232.9 MiB | 125.1 MiB |
 | `dev`   | 235.3 MiB | 175.4 MiB |
-| `full`  | 275.6 MiB | 215.4 MiB |
 
 ## Configuration
 
@@ -588,6 +585,36 @@ builds the extensions, then removes the toolchain, the source and the build-only
 libraries the new extensions load. The build fails when a library is left unresolved or PHP reports a startup warning.
 The added size depends on the extensions and their runtime libraries.
 
+### Optional extensions
+
+memcached, mongodb, soap, tidy, yaml and the Oracle (oci8, pdo_oci) and SQL Server (pdo_sqlsrv, sqlsrv) drivers are in
+neither variant. A project that needs them installs them in a derived image of the variant it uses:
+
+```dockerfile
+FROM ghcr.io/yii2-extensions/apache:8.5-debian-dev
+
+USER root
+RUN install-extensions memcached mongodb soap yaml
+USER www-data
+```
+
+For oci8 and pdo_oci the installer downloads the Oracle Instant Client from `download.oracle.com`; for pdo_sqlsrv and
+sqlsrv it adds the Microsoft package repository and installs the Microsoft ODBC Driver 18, accepting its license
+(`ACCEPT_EULA=Y`), and leaves that repository configured, so a later `apt-get update` in the image contacts it too. Both
+downloads come from those vendors at build time, so they fail when the vendor refuses the request. The SQL Server
+drivers turn warnings into errors by default (`sqlsrv.WarningsReturnAsErrors=1`); to keep the setting of the earlier
+`full` variant, add it with the drivers:
+
+```dockerfile
+USER root
+RUN install-extensions pdo_sqlsrv sqlsrv \
+    && echo 'sqlsrv.WarningsReturnAsErrors = 0' >"$PHP_INI_DIR/conf.d/zz-sqlsrv.ini"
+USER www-data
+```
+
+The other settings of `full` for these drivers were their defaults. On PHP 8.6, memcached 3.4.0, yaml 2.3.0, pdo_oci
+1.2.0 and pdo_sqlsrv and sqlsrv 5.13.3 do not build yet; mongodb, oci8, soap and tidy do.
+
 Ghostscript is not included, so Imagick reads and writes raster formats (JPEG, PNG, WebP, GIF and others) but not PDF,
 PS or EPS. Add it in a derived image when you need them:
 
@@ -609,6 +636,35 @@ steps and before the stack (`supervisord`, PHP-FPM, RoadRunner, FrankenPHP) or t
 user, with the command as arguments; a hook that fails stops the container. Symbolic links are followed, and the file a
 hook resolves to is what runs. In root mode it runs a hook only when that file, the hook directory and every directory
 above them belong to root and only root can write them. See [startup hooks](docs/configuration.md#startup-hooks).
+
+## Upgrading from v2
+
+Version 3 contains breaking changes. Review each item before switching tags.
+
+- **No `full` variant.** Its `-full` tags are no longer published and are removed from the registry. Use `dev` and add
+  the extensions your tests need in a derived image (see [Optional extensions](#optional-extensions)):
+
+  ```dockerfile
+  FROM ghcr.io/yii2-extensions/apache:8.5-debian-dev
+
+  USER root
+  RUN install-extensions memcached mongodb oci8 pdo_oci pdo_sqlsrv soap sqlsrv tidy yaml
+  USER www-data
+  ```
+
+  `full` also set `sqlsrv.WarningsReturnAsErrors = 0` (see [Optional extensions](#optional-extensions)), 512 MB of
+  OPcache memory and 32 MB of interned strings; `dev` keeps 256 MB and 16 MB.
+
+- **`dev` loads the extensions of `prod` plus Xdebug.** memcached, mongodb, soap and yaml are no longer in `dev`;
+  install the ones the application uses in a derived image, as above. Node.js, npm and the PHP settings of `dev` are
+  unchanged.
+- **Build arguments of a source build renamed.** `PHP_EXTENSIONS` replaces `PHP_EXTENSIONS_PROD` and lists the
+  extensions of every variant; `PHP_EXTENSIONS_DEV` lists only what `dev` adds; `PHP_EXTENSIONS_FULL` is gone. A
+  `frankenphp` build outside `docker buildx bake` needs `--build-arg PHP_UPSTREAM=frankenphp`. The image contract tests
+  read the same names.
+
+The `prod` images, the flavors, the tag scheme, every environment variable and the `build.type` labels (now `prod` or
+`dev`) keep their names and behavior.
 
 ## Upgrading from v1
 
@@ -681,8 +737,8 @@ variants and tags. Adding a PHP version is one entry in its `PHP` variable; an e
 (a release candidate, such as `<version>-rc`) is experimental, excluded from the default group, built only by naming its
 targets and never published. `latest` follows the `LATEST_PHP` variable, not the newest version. Targets are named
 `image-<flavor>-<php>-<variant>`; the `apache` images also keep their earlier names, such as `image-8-5-dev`. One
-Dockerfile, `src/Dockerfile`, builds every flavor from the same PHP and extension stages, apart from `frankenphp`, whose
-extension stages start from the upstream FrankenPHP image.
+Dockerfile, `src/Dockerfile`, builds every flavor from the same PHP and extension stages, which start from the upstream
+FrankenPHP image for `frankenphp` (the `PHP_UPSTREAM` build argument that `docker-bake.hcl` passes).
 
 ```bash
 # Build every stable image (every flavor, PHP 8.3 to 8.6, all variants)
@@ -735,6 +791,7 @@ Practical guides for selecting images, running Yii applications, and validating 
   environment variables, ports, and permissions.
 - 💡 [Usage Examples](https://github.com/yii2-extensions/docker-images/blob/main/docs/examples.md): Compose, CLI
   commands, and application images.
+- 🔄 [Upgrading from v2](#upgrading-from-v2)
 - 🔄 [Upgrading from v1](#upgrading-from-v1)
 - 🧪 [Testing Guide](https://github.com/yii2-extensions/docker-images/blob/main/docs/testing.md): image contract tests,
   isolated image checks and application validation.

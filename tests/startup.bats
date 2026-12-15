@@ -15,9 +15,9 @@ load helpers
     assert_directory "${APP_DIR}/web/uploads"
 }
 
-@test "dev and full: run composer install at startup when vendor/ is missing" {
+@test "dev: runs composer install at startup when vendor/ is missing" {
     only_for_flavors apache fpm road-runner frankenphp
-    only_for_variants dev full
+    only_for_variants dev
 
     run -0 run_app -- true
 

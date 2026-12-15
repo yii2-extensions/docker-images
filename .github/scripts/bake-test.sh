@@ -79,13 +79,13 @@ for entry in "${plan[@]}"; do
     fi
 
     # The flavor, PHP version and variant come from the bake target, so the tests check the image's labels against
-    # them; builds with their own extension lists (per-version args in docker-bake.hcl) are checked against those lists.
+    # them; builds with their own extension lists (per-version args in docker-bake.hcl) are checked against those lists,
+    # passed under their names in the bake file being built (PHP_EXTENSIONS_PROD, _DEV and _FULL in a v2 release).
     env_args=(IMAGE_FLAVOR="$flavor" IMAGE_PHP_VERSION="$BAKE_PHP" IMAGE_VARIANT="$variant")
-    for list in PHP_EXTENSIONS_PROD PHP_EXTENSIONS_DEV PHP_EXTENSIONS_FULL; do
-        if value="$(jq -er --arg t "$target" --arg list "$list" '.target[$t].args[$list]' <<<"$bake_json")"; then
-            env_args+=("${list}=${value}")
-        fi
-    done
+    mapfile -t lists < <(jq -r --arg t "$target" \
+        '.target[$t].args | to_entries[] | select(.key | startswith("PHP_EXTENSIONS")) | "\(.key)=\(.value)"' \
+        <<<"$bake_json")
+    env_args+=("${lists[@]}")
 
     printf '::group::Contract tests of %s (%s)\n' "$target" "$reference"
     status=0

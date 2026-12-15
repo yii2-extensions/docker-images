@@ -116,7 +116,7 @@ A published image works the same way once pulled, for example `ghcr.io/yii2-exte
 flavor, the variant and the PHP version come from the image labels; `tests/run.sh` documents the variables that override
 them. A run takes four to seven minutes per `apache` image, about four per `fpm` image, two per `cli` image, four to six
 per `road-runner` image and about nine per `frankenphp` image. The test in `extending.bats` that builds a derived image
-downloads Debian packages and the PHP source, so it needs network access.
+downloads Debian packages, the PHP source and a PECL release, so it needs network access.
 
 The tests of an `fpm` image put a web tier in front of it: the helpers start the image on a network of their own and an
 nginx container on that network with
@@ -143,10 +143,10 @@ each request. Both use
 whose slow requests may last longer than the grace period of `docker stop`.
 
 The output has one line per test: `ok`, `not ok`, or `ok ... # skip` with the reason for a test that does not apply to
-the flavor or the variant or is a [known failure](#known-failures). Below a failing test bats prints the failing line,
-what was expected and what was observed, and the last log lines of each container the test started. Every container,
-network and derived image is named `image-contract-<run id>-...` and removed after its test; no other Docker resource is
-touched, apart from the build cache that the derived build leaves, as any build does.
+the flavor or the variant. Below a failing test bats prints the failing line, what was expected and what was observed,
+and the last log lines of each container the test started. Every container, network and derived image is named
+`image-contract-<run id>-...` and removed after its test; no other Docker resource is touched, apart from the build
+cache that the derived build leaves, as any build does.
 
 In CI, the build workflow builds every PHP version on `linux/amd64` and `linux/arm64`, one job per version and
 architecture that builds the images of every flavor together (they share their extension stages), loads them on the
@@ -241,7 +241,7 @@ of `fpm` and `road-runner`.
 | Test                                                                                                    | Guarantee                                               | Flavors       |
 | ------------------------------------------------------------------------------------------------------- | ------------------------------------------------------- | ------------- |
 | creates runtime/, web/assets/ and web/uploads/ before it runs a command                                 | [Startup sequence][], [Composer and console commands][] | `apache`      |
-| dev and full: run composer install at startup when vendor/ is missing                                   | [Composer][], [Quick start](../README.md#quick-start)   | all but `cli` |
+| dev: runs composer install at startup when vendor/ is missing                                           | [Composer][], [Quick start](../README.md#quick-start)   | all but `cli` |
 | prod: skips composer install at startup unless SKIP_COMPOSER_INSTALL is false                           | [Variants][], [Composer][]                              | all           |
 | continues after a failed composer install unless FAIL_ON_COMPOSER_ERROR is true                         | [Composer][], [Upgrading from v1][]                     | all           |
 | runs no migrations unless YII_RUN_MIGRATIONS is true                                                    | [Yii migrations][]                                      | all           |
@@ -272,11 +272,12 @@ of `fpm` and `road-runner`.
 | ----------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------- | ----------------------------- |
 | runs the PHP version the image is built for                                                                 | [Tags](../README.md#tags)                                             | all                           |
 | loads every PHP extension of its variant                                                                    | [Variants][]                                                          | all                           |
+| leaves the optional extensions out of every variant, for install-extensions to add                          | [Variants][], [Optional extensions][]                                 | all                           |
 | prod: does not load Xdebug                                                                                  | [Variants][]                                                          | all                           |
 | prod: compiles assert() calls out, so they cost nothing and never fail a request                            | [Variants][]                                                          | all                           |
-| dev and full: execute assert() calls and throw AssertionError when one fails                                | [Variants][]                                                          | all                           |
+| dev: executes assert() calls and throws AssertionError when one fails                                       | [Variants][]                                                          | all                           |
 | prod: serves requests without OPcache timestamp checks, with the tracing JIT and HTTPS-only session cookies | [Variants][]                                                          | `apache`, `fpm`               |
-| dev and full: serve requests with OPcache revalidating every file and the JIT disabled                      | [Variants][]                                                          | `apache`, `fpm`               |
+| dev: serves requests with OPcache revalidating every file and the JIT disabled                              | [Variants][]                                                          | `apache`, `fpm`               |
 | reads and writes PNG, JPEG, WebP and GIF with Imagick, and ships without Ghostscript                        | [Extending the image][] (Ghostscript is not included)                 | all                           |
 | reports the errors of PHP_ERROR_REPORTING in web requests, every level but deprecations by default          | [PHP][] (`PHP_ERROR_REPORTING`)                                       | `apache`, `fpm`, `frankenphp` |
 | applies a custom PHP_ERROR_REPORTING to web requests, and refuses a value that is not an error level        | [PHP][] (`PHP_ERROR_REPORTING`)                                       | `apache`, `fpm`, `frankenphp` |
@@ -287,7 +288,7 @@ of `fpm` and `road-runner`.
 | keeps the default PHP_DISABLE_FUNCTIONS when the variable is removed from the container environment         | [PHP][]                                                               | `apache`, `fpm`, `frankenphp` |
 | starts PHP and PHP-FPM without startup warnings                                                             | Intended; derived images get the same check ([Extending the image][]) | `apache`, `fpm`               |
 | includes Composer                                                                                           | [Variants][]                                                          | all                           |
-| dev and full: include Node.js 24 and npm                                                                    | [Variants][]                                                          | all                           |
+| dev: includes Node.js 24 and npm                                                                            | [Variants][]                                                          | all                           |
 | prod: ships without Node.js and npm                                                                         | [Variants][], [Upgrading from v1][]                                   | all                           |
 | ships without a compiler toolchain or the PHP source                                                        | [Extending the image][]                                               | all                           |
 | resolves the shared libraries of every program and extension it ships, through the image's loader cache     | Intended; the build checks the same before the image is exported      | all                           |
@@ -329,13 +330,13 @@ logs and the stop of the other flavors.
 
 #### `extending.bats`: extending the image
 
-Every test of this file applies to every flavor. The derived image adds `sockets`, or `calendar` to a `road-runner`
-image, which loads `sockets` already.
+Every test of this file applies to every flavor. The derived image adds two optional extensions, `tidy`, which PHP
+bundles, and `yaml` from PECL; a PHP 8.6 image gets `tidy` only, as `yaml` does not build on PHP 8.6 yet.
 
-| Test                                                                                    | Guarantee               |
-| --------------------------------------------------------------------------------------- | ----------------------- |
-| install-extensions adds an extension in a derived image and removes the toolchain again | [Extending the image][] |
-| install-extensions refuses to run without root and says what to add to the Dockerfile   | [Extending the image][] |
+| Test                                                                                                | Guarantee                                        |
+| --------------------------------------------------------------------------------------------------- | ------------------------------------------------ |
+| install-extensions adds optional extensions, bundled and from PECL, and removes the toolchain again | [Extending the image][], [Optional extensions][] |
+| install-extensions refuses to run without root and says what to add to the Dockerfile               | [Extending the image][]                          |
 
 #### `hooks.bats`: startup hooks of derived images
 
@@ -503,11 +504,6 @@ Every test of this file applies to the `frankenphp` flavor only.
 | waits for a running request however long it takes with FRANKENPHP_STOP_TIMEOUT=0, until docker stop kills it  | [Stopping][] (`frankenphp`)                        |
 | runs a one-off command under tini, without the stop bound of FrankenPHP, so SIGTERM ends it at once           | [Stopping][] (`frankenphp`)                        |
 
-### Known failures
-
-None at the moment. A test that shows the image does not meet a documented behavior is marked with `known_failure` and
-listed here with what was observed, until the image is fixed.
-
 ### Write a test
 
 - Put it in the file of its topic, name it with the behavior as a sentence, and keep its body to a few statements: start
@@ -526,10 +522,8 @@ listed here with what was observed, until the image is fixed.
   a `frankenphp` image they publish port 8080 (or `FRANKENPHP_HTTP_PORT`) only, and the fixture serves as it is.
 - `start_slow_request` sends a slow request and returns once PHP runs it (the fixture's marker, not a fixed wait);
   `finish_slow_request` collects its answer, and `stop_during_slow_request` stops the container in between.
-- Use `only_for_variants prod` (or `dev full`) for a behavior of some variants only, and `only_for_flavors apache` (or
+- Use `only_for_variants prod` (or `dev`) for a behavior of one variant only, and `only_for_flavors apache` (or
   `apache fpm`) for a behavior of some flavors only; a file whose every test belongs to one flavor calls it in `setup`.
-- When a test shows that the image does not meet a documented behavior, report the defect and mark the test with
-  `known_failure "reason"` until the image is fixed; it is then reported as skipped with that reason.
 
 ### The fixture
 
@@ -648,7 +642,7 @@ docker exec -e COMPOSER_HOME=/tmp/app-composer app composer install --no-interac
 docker exec app composer run tests
 ```
 
-For an application with PHPUnit installed at `vendor/bin/phpunit`, use `dev` or `full` for Xdebug coverage:
+For an application with PHPUnit installed at `vendor/bin/phpunit`, use `dev` for Xdebug coverage:
 
 ```bash
 docker exec -e XDEBUG_MODE=coverage app php vendor/bin/phpunit --coverage-text
@@ -677,6 +671,7 @@ installation and activation checks.
 [Health endpoints]: configuration.md#health-endpoints
 [Image labels]: ../README.md#image-labels
 [Match the document root]: installation.md#match-the-document-root
+[Optional extensions]: ../README.md#optional-extensions
 [PHP]: configuration.md#php
 [PHP-FPM behind a web server]: examples.md#php-fpm-behind-a-web-server
 [PHP-FPM behind nginx]: ../README.md#php-fpm-behind-nginx
