@@ -95,25 +95,22 @@ variable "PHP" {
     # The Dockerfile lists with these changes (php-extension-installer 2.13.4 on PHP 8.6.0):
     # - mbstring added: php:8.6 no longer compiles it in.
     # - Left out until a PECL release builds on PHP 8.6 (latest release and upstream issue given): apcu 5.1.28
-    #   (krakjoe/apcu#634), imagick 3.8.1 (Imagick/imagick#804), redis 6.3.0 (phpredis/phpredis#3002), memcached
-    #   3.4.0 (php-memcached-dev/php-memcached#586), yaml 2.3.0 (php/pecl-file_formats-yaml#111), pdo_oci 1.2.0
-    #   (php/pecl-database-pdo_oci#50), sqlsrv and pdo_sqlsrv 5.13.3 (5.14.0, which adds PHP 8.6, is not on PECL),
-    #   and xdebug 3.5.3, which requires PHP 8.5 or older.
+    #   (krakjoe/apcu#634), imagick 3.8.1 (Imagick/imagick#804), redis 6.3.0 (phpredis/phpredis#3002), and xdebug
+    #   3.5.3, which requires PHP 8.5 or older; dev therefore adds no extension.
     {
       version = "8.6",
       base    = "8.6",
       args = {
-        PHP_EXTENSIONS_PROD = "@composer bcmath gd intl mbstring opcache pcntl pdo_mysql pdo_pgsql zip"
-        PHP_EXTENSIONS_DEV  = "mongodb soap"
-        PHP_EXTENSIONS_FULL = "oci8 tidy"
+        PHP_EXTENSIONS     = "@composer bcmath gd intl mbstring opcache pcntl pdo_mysql pdo_pgsql zip"
+        PHP_EXTENSIONS_DEV = ""
       }
     },
   ]
 }
 
-# Image variants, from smallest to largest.
+# Image variants: prod, and dev with Xdebug, Node.js and the development PHP settings.
 variable "VARIANTS" {
-  default = ["prod", "dev", "full"]
+  default = ["prod", "dev"]
 }
 
 # Image repository of a flavor.
@@ -142,12 +139,12 @@ function "build_args" {
 }
 
 # Build arguments of a flavor beyond those of its PHP version and variant: the RoadRunner release of road-runner, the
-# FrankenPHP release of frankenphp.
+# FrankenPHP release of frankenphp and the upstream image its extension stages start from.
 function "flavor_args" {
   params = [flavor]
   result = merge(
     flavor == "road-runner" ? { ROADRUNNER_VERSION = ROADRUNNER_VERSION } : {},
-    flavor == "frankenphp" ? { FRANKENPHP_VERSION = FRANKENPHP_VERSION } : {},
+    flavor == "frankenphp" ? { FRANKENPHP_VERSION = FRANKENPHP_VERSION, PHP_UPSTREAM = "frankenphp" } : {},
   )
 }
 

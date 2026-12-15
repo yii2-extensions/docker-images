@@ -24,10 +24,9 @@
 #                            target
 #   IMAGE_PHP_VERSION        PHP version the image must run (default: its io.github.yii2-extensions.php.version label,
 #                            or php.version for images built before that label)
-#   IMAGE_VARIANT            prod, dev or full (default: its io.github.yii2-extensions.build.type label, or build.type)
-#   PHP_EXTENSIONS_PROD      extension lists of a build that differs from the documented ones (as in
-#   PHP_EXTENSIONS_DEV       docker-bake.hcl); php.bats checks these instead
-#   PHP_EXTENSIONS_FULL
+#   IMAGE_VARIANT            prod or dev (default: its io.github.yii2-extensions.build.type label, or build.type)
+#   PHP_EXTENSIONS           extension lists of every variant and of dev only, for a build that differs from the
+#   PHP_EXTENSIONS_DEV       documented ones (as in docker-bake.hcl); php.bats checks these instead
 #   CONTRACT_BUILDER         Buildx builder with the docker driver for derived images (default: the builder of the
 #                            current Docker context)
 #   CONTRACT_WEB_IMAGE       nginx image of the web tier in front of an fpm image (default: the digest-pinned
@@ -92,7 +91,7 @@ IMAGE_FLAVOR="${IMAGE_FLAVOR:-apache}"
 IMAGE_VARIANT="${IMAGE_VARIANT:-$(label io.github.yii2-extensions.build.type build.type)}"
 IMAGE_PHP_VERSION="${IMAGE_PHP_VERSION:-$(label io.github.yii2-extensions.php.version php.version)}"
 [[ "$IMAGE_FLAVOR" =~ ^(apache|fpm|cli|road-runner|frankenphp)$ ]] || die "Unknown flavor '${IMAGE_FLAVOR}'; set IMAGE_FLAVOR."
-[[ "$IMAGE_VARIANT" =~ ^(prod|dev|full)$ ]] || die "Unknown variant '${IMAGE_VARIANT}'; set IMAGE_VARIANT."
+[[ "$IMAGE_VARIANT" =~ ^(prod|dev)$ ]] || die "Unknown variant '${IMAGE_VARIANT}'; set IMAGE_VARIANT."
 [[ "$IMAGE_PHP_VERSION" =~ ^[0-9]+\.[0-9]+$ ]] || die "Unknown PHP version '${IMAGE_PHP_VERSION}'; set IMAGE_PHP_VERSION."
 
 # The web server in front of an fpm image, as the nginx layer of yii2-framework/starter-runtime uses it. Bump the tag and

@@ -4,20 +4,18 @@
 
 load helpers
 
-# The extensions of each variant, as the README "Variants" table lists them: dev adds to prod, full adds to dev. A
-# build with other lists (per-version `args` in docker-bake.hcl) passes them in the same variables; installer-only
+# The extensions of each variant, as the README "Variants" table lists them: those of every variant, and those dev adds.
+# A build with other lists (per-version `args` in docker-bake.hcl) passes them in the same variables; installer-only
 # entries such as @composer and version suffixes such as -3.4.5 are not extension names and are ignored.
 variant_extensions() {
-    local -a prod dev full extensions
+    local -a every dev extensions
     local extension
-    read -r -a prod <<<"${PHP_EXTENSIONS_PROD-apcu bcmath gd imagick intl opcache pcntl pdo_mysql pdo_pgsql redis zip}"
-    read -r -a dev <<<"${PHP_EXTENSIONS_DEV-memcached mongodb soap xdebug yaml}"
-    read -r -a full <<<"${PHP_EXTENSIONS_FULL-oci8 pdo_oci pdo_sqlsrv sqlsrv tidy}"
-    case "$IMAGE_VARIANT" in
-        prod) extensions=("${prod[@]}") ;;
-        dev) extensions=("${prod[@]}" "${dev[@]}") ;;
-        full) extensions=("${prod[@]}" "${dev[@]}" "${full[@]}") ;;
-    esac
+    read -r -a every <<<"${PHP_EXTENSIONS-apcu bcmath gd imagick intl opcache pcntl pdo_mysql pdo_pgsql redis zip}"
+    read -r -a dev <<<"${PHP_EXTENSIONS_DEV-xdebug}"
+    extensions=("${every[@]}")
+    if [[ "$IMAGE_VARIANT" == dev ]]; then
+        extensions+=("${dev[@]}")
+    fi
     for extension in "${extensions[@]}"; do
         if [[ "$extension" != @* ]]; then
             printf '%s\n' "${extension%%-*}"
@@ -47,6 +45,29 @@ variant_extensions() {
     assert_equal "" "$output" "Extensions missing from the ${IMAGE_VARIANT} image"
 }
 
+@test "leaves the optional extensions out of every variant, for install-extensions to add" {
+    local -a configured optional=()
+    local extension
+    mapfile -t configured < <(variant_extensions)
+
+    # A build with its own lists may name one of them (PHP_EXTENSIONS, PHP_EXTENSIONS_DEV): its variant loads it then.
+    for extension in memcached mongodb oci8 pdo_oci pdo_sqlsrv soap sqlsrv tidy yaml; do
+        if [[ " ${configured[*]} " != *" ${extension} "* ]]; then
+            optional+=("$extension")
+        fi
+    done
+
+    # shellcheck disable=SC2016 # PHP code, its variables are not shell variables
+    run -0 run_in_image php -r '
+        foreach (array_slice($argv, 1) as $extension) {
+            if (extension_loaded($extension)) {
+                echo "loaded: {$extension}\n";
+            }
+        }' "${optional[@]}"
+
+    assert_equal "" "$output" "Optional extensions loaded by the ${IMAGE_VARIANT} image"
+}
+
 @test "prod: does not load Xdebug" {
     only_for_variants prod
 
@@ -63,8 +84,8 @@ variant_extensions() {
     assert_equal -1 "$output" "zend.assertions"
 }
 
-@test "dev and full: execute assert() calls and throw AssertionError when one fails" {
-    only_for_variants dev full
+@test "dev: executes assert() calls and throws AssertionError when one fails" {
+    only_for_variants dev
 
     run -0 run_in_image php -r 'try { assert(false); echo "not executed"; } catch (AssertionError) { echo "thrown"; }'
 
@@ -80,9 +101,9 @@ variant_extensions() {
         and .ini["session.cookie_secure"] == "1" and .ini["session.cookie_samesite"] == "Strict"'
 }
 
-@test "dev and full: serve requests with OPcache revalidating every file and the JIT disabled" {
+@test "dev: serves requests with OPcache revalidating every file and the JIT disabled" {
     only_for_flavors apache fpm
-    only_for_variants dev full
+    only_for_variants dev
     start_app
 
     assert_json "$(http_get /site/index)" '.ini["opcache.validate_timestamps"] == "1"
@@ -197,8 +218,8 @@ variant_extensions() {
     assert_contains "$output" "Composer version 2."
 }
 
-@test "dev and full: include Node.js 24 and npm" {
-    only_for_variants dev full
+@test "dev: includes Node.js 24 and npm" {
+    only_for_variants dev
 
     run -0 run_in_image node --version
     assert_contains "$output" "v24."
@@ -222,7 +243,7 @@ variant_extensions() {
     local script
     # Prints each unresolved library and each file ldd could not inspect, then how many files it inspected. Scripts and
     # statically linked programs have nothing to resolve. The build checks the same before the image is exported; this
-    # checks the exported image, with its own loader cache (the Oracle client is found through it).
+    # checks the exported image, with its own loader cache.
     script="$(
         cat <<'SCRIPT'
 command -v ldd >/dev/null || { echo "ldd is missing from the image"; exit 2; }
@@ -237,8 +258,8 @@ while IFS= read -r file; do
     else
         echo "${file}: ldd failed: ${result}"
     fi
-done < <(find /usr/local/bin /usr/local/sbin "$extension_dir" /usr/sbin/apache2 /usr/lib/apache2/modules \
-    /opt/microsoft /usr/lib/oracle -type f \( -perm /111 -o -name '*.so*' \) 2>/dev/null)
+done < <(find /usr/local/bin /usr/local/sbin "$extension_dir" /usr/sbin/apache2 /usr/lib/apache2/modules -type f \
+    \( -perm /111 -o -name '*.so*' \) 2>/dev/null)
 echo "inspected ${inspected}"
 SCRIPT
     )"

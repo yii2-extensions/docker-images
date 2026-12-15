@@ -15,7 +15,7 @@ The five flavors share the entrypoint and read the variables that concern them:
 | PHP-FPM status, PHP-FPM pool                                                             | yes      | yes   |       |               |              |
 | PHP                                                                                      | yes      | yes   |       |               | most         |
 | Stopping                                                                                 | yes      | yes   | yes   | yes           | yes          |
-| Xdebug (`dev` and `full`)                                                                | yes      | yes   | yes   | yes           | yes          |
+| Xdebug (`dev`)                                                                           | yes      | yes   | yes   | yes           | yes          |
 
 ## Startup sequence
 
@@ -135,14 +135,14 @@ docker run -d --name app --user "$(id -u):$(id -g)" -p 127.0.0.1:8080:8080 \
 
 ## Entrypoint
 
-| Variable             | Default      | Description                                                                                           |
-| -------------------- | ------------ | ----------------------------------------------------------------------------------------------------- |
-| `DEBUG_ENTRYPOINT`   | `false`      | `true` prints debug messages from the entrypoint.                                                     |
-| `CUSTOM_DIRECTORIES` | empty        | Comma-separated list of extra directories to create and assign to `www-data` at startup (root only).  |
-| `BUILD_TYPE`         | variant      | Set by the image to `prod`, `dev` or `full`. Selects the Composer defaults below; do not override it. |
-| `SERVICE_TYPE`       | `apache-fpm` | Set by the `apache` image. Apache is configured only for `apache-fpm`; do not override it.            |
-| `YII_ENV`            | empty        | Shown in the banner and the health response. `test` enables the service wait and skips migrations.    |
-| `YII_DEBUG`          | empty        | Shown in the banner.                                                                                  |
+| Variable             | Default      | Description                                                                                          |
+| -------------------- | ------------ | ---------------------------------------------------------------------------------------------------- |
+| `DEBUG_ENTRYPOINT`   | `false`      | `true` prints debug messages from the entrypoint.                                                    |
+| `CUSTOM_DIRECTORIES` | empty        | Comma-separated list of extra directories to create and assign to `www-data` at startup (root only). |
+| `BUILD_TYPE`         | variant      | Set by the image to `prod` or `dev`. Selects the Composer defaults below; do not override it.        |
+| `SERVICE_TYPE`       | `apache-fpm` | Set by the `apache` image. Apache is configured only for `apache-fpm`; do not override it.           |
+| `YII_ENV`            | empty        | Shown in the banner and the health response. `test` enables the service wait and skips migrations.   |
+| `YII_DEBUG`          | empty        | Shown in the banner.                                                                                 |
 
 ## Service wait
 
@@ -175,7 +175,7 @@ when `YII_ENV=prod` or `BUILD_TYPE=prod`.
 The `cli` flavor skips it by default in every variant: its command is your own, often Composer itself or a CI step that
 installs with its own flags, and a worker that starts beside a web service must not install into the same `vendor/` at
 the same time. Set `SKIP_COMPOSER_INSTALL=false` to install before the command. The `road-runner` flavor follows the
-`apache` and `fpm` flavors: it installs in `dev` and `full` and skips in `prod`.
+`apache` and `fpm` flavors: it installs in `dev` and skips in `prod`.
 
 | Variable                 | Default                                        | Description                                                                                                  |
 | ------------------------ | ---------------------------------------------- | ------------------------------------------------------------------------------------------------------------ |
@@ -654,9 +654,9 @@ container, or by restarting the workers through the admin API
 (`FRANKENPHP_ADMIN_ADDRESS=unix//tmp/frankenphp-admin.sock`, then
 `curl --unix-socket /tmp/frankenphp-admin.sock -X POST http://localhost/frankenphp/workers/restart` in the container).
 FrankenPHP can also watch the files and restart the workers itself (`watch` in the `worker` block of an own Caddyfile);
-the image does not turn that on. Xdebug 3.5 in the `dev` and `full` variants debugs a worker at its boot only, not each
-request (Xdebug 3.6 changes that); debug in the classic mode. `FRANKENPHP_MAX_REQUESTS` recycles a worker after that
-many requests, against memory that the application leaks; FrankenPHP marks the setting experimental.
+the image does not turn that on. Xdebug 3.5 in the `dev` variant debugs a worker at its boot only, not each request
+(Xdebug 3.6 changes that); debug in the classic mode. `FRANKENPHP_MAX_REQUESTS` recycles a worker after that many
+requests, against memory that the application leaks; FrankenPHP marks the setting experimental.
 
 **PHP settings.** The variant's `php.ini` settings apply as in the other flavors, then
 `/usr/local/etc/php/frankenphp.d/zz-frankenphp.ini`, which only FrankenPHP reads (the entrypoint adds the directory to
@@ -958,9 +958,9 @@ included.
 
 ## Xdebug
 
-Xdebug is loaded in `dev` and `full` only. The PHP-FPM pool keeps the container environment (`clear_env = no`), so
-`XDEBUG_MODE` reaches web requests as well as CLI commands. The image ships no Xdebug settings; configure it with the
-standard [`XDEBUG_MODE`](https://xdebug.org/docs/all_settings#mode) and
+Xdebug is loaded in `dev` only. The PHP-FPM pool keeps the container environment (`clear_env = no`), so `XDEBUG_MODE`
+reaches web requests as well as CLI commands. The image ships no Xdebug settings; configure it with the standard
+[`XDEBUG_MODE`](https://xdebug.org/docs/all_settings#mode) and
 [`XDEBUG_CONFIG`](https://xdebug.org/docs/all_settings#XDEBUG_CONFIG) environment variables:
 
 ```bash

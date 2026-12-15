@@ -1,33 +1,44 @@
 #!/usr/bin/env bats
 # Extending the image with install-extensions in a derived image.
-# README.md "Extending the image".
+# README.md "Extending the image" and "Optional extensions".
 #
-# The first test downloads Debian packages and the PHP source, so it needs network access and takes a minute or two.
+# The first test downloads Debian packages, the PHP source and a PECL release, so it needs network access and takes a
+# minute or two.
 
 load helpers
 
-@test "install-extensions adds an extension in a derived image and removes the toolchain again" {
-    # The road-runner image already loads sockets, so it gets another extension that PHP bundles
-    local extension=sockets
-    if [[ "$IMAGE_FLAVOR" == road-runner ]]; then
-        extension=calendar
+@test "install-extensions adds optional extensions, bundled and from PECL, and removes the toolchain again" {
+    # tidy is bundled with PHP, yaml comes from PECL; both load a Debian library the image does not ship, which the purge
+    # must keep. yaml 2.3.0 does not build on PHP 8.6 (README "Optional extensions"), so an 8.6 image gets tidy only.
+    local -a extensions=(tidy yaml)
+    if [[ "$IMAGE_PHP_VERSION" == 8.6 ]]; then
+        extensions=(tidy)
     fi
 
     build_derived_image <<DOCKERFILE
 FROM ${IMAGE}
 
 USER root
-RUN install-extensions ${extension}
+RUN install-extensions ${extensions[*]}
 USER www-data
 DOCKERFILE
 
-    run -0 run_in_derived_image php -r "echo extension_loaded('${extension}') ? 'loaded' : 'missing';"
-    assert_equal loaded "$output"
+    # shellcheck disable=SC2016 # PHP code, its variables are not shell variables
+    run -0 run_in_derived_image php -d display_startup_errors=1 -d error_reporting=-1 -r '
+        foreach (array_slice($argv, 1) as $extension) {
+            echo $extension, " ", extension_loaded($extension) ? "loaded" : "missing", "\n";
+        }' "${extensions[@]}"
+    assert_equal "$(printf '%s loaded\n' "${extensions[@]}")" "$output" "Extensions of the derived image, and PHP warnings"
+    if [[ "$IMAGE_FLAVOR" == apache || "$IMAGE_FLAVOR" == fpm ]]; then
+        run -0 run_in_derived_image php-fpm --test
+        assert_equal "" "$output" "PHP-FPM warnings"
+    fi
     run -127 run_in_derived_image gcc --version
+    run -1 run_in_derived_image test -e /usr/src/php.tar.xz
 }
 
 @test "install-extensions refuses to run without root and says what to add to the Dockerfile" {
-    run -1 run_in_image install-extensions sockets
+    run -1 run_in_image install-extensions tidy
 
     assert_contains "$output" "Must run as root: add USER root"
 }

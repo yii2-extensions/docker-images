@@ -8,7 +8,7 @@
 # Set by tests/run.sh:
 #   IMAGE               image under test: a local tag, or a reference by digest (name@sha256:...)
 #   IMAGE_FLAVOR        apache, fpm, cli, road-runner or frankenphp
-#   IMAGE_VARIANT       prod, dev or full
+#   IMAGE_VARIANT       prod or dev
 #   IMAGE_PHP_VERSION   PHP version the image is built for, such as 8.5
 #   CONTRACT_RUN_ID     unique id of the run, part of the name of every container and image the tests create
 #   CONTRACT_BUILDER    Buildx builder with the docker driver, used to build derived images
@@ -566,13 +566,6 @@ only_for_flavors() {
         fi
     done
     skip "applies to the ${flavors// / and } flavor${2:+s} only"
-}
-
-# Usage: known_failure <reason>
-# Marks a documented behaviour that the image does not meet yet. The test is reported as skipped with the reason, so
-# the gate stays usable while the defect is open; remove the call together with the fix.
-known_failure() {
-    skip "known failure: $1"
 }
 
 #------------------------------------------------------------------------------
