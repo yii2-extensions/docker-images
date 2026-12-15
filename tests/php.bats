@@ -154,7 +154,8 @@ variant_extensions() {
 
     start_app
 
-    assert_json "$(http_get /site/index)" '.exec_available == false'
+    assert_json "$(http_get /site/index)" '.shell_functions_available == {exec: false, passthru: false,
+        shell_exec: false, system: false, proc_open: false, popen: false}'
 
     run -0 run_in_image php -r 'echo function_exists("exec") ? "available" : "disabled";'
     assert_equal available "$output"
@@ -165,7 +166,8 @@ variant_extensions() {
 
     start_app PHP_DISABLE_FUNCTIONS=shell_exec
 
-    assert_json "$(http_get /site/index)" '.exec_available == true'
+    assert_json "$(http_get /site/index)" '.shell_functions_available == {exec: true, passthru: true, shell_exec: false,
+        system: true, proc_open: true, popen: true}'
 }
 
 @test "keeps the default PHP_DISABLE_FUNCTIONS when the variable is removed from the container environment" {
@@ -175,7 +177,8 @@ variant_extensions() {
     unset PHP_DISABLE_FUNCTIONS
     start_app --env PHP_DISABLE_FUNCTIONS
 
-    assert_json "$(http_get /site/index)" '.exec_available == false'
+    assert_json "$(http_get /site/index)" '.shell_functions_available == {exec: false, passthru: false,
+        shell_exec: false, system: false, proc_open: false, popen: false}'
 }
 
 @test "starts PHP and PHP-FPM without startup warnings" {

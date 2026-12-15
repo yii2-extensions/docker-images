@@ -20,6 +20,8 @@ const DEFAULT_PORT = '8080';
 const DEFAULT_PATH = '/.healthz';
 // The pattern of the entrypoint (30-frankenphp.sh): a path without a query, nothing that ends the request line
 const PATH_PATTERN = '#^/[A-Za-z0-9/_.~-]*$#';
+// A . or .. segment, which Caddy removes from the request path but not from the path matcher (as the entrypoint)
+const DOT_SEGMENT_PATTERN = '#/\.\.?(/|$)#';
 const TIMEOUT_SECONDS = 3;
 // The answer of the image's Caddyfile is two bytes; more than this is an application page, read only for the excerpt
 const MAX_ANSWER_BYTES = 65536;
@@ -46,8 +48,8 @@ if ($path === false || $path === '') {
     $path = DEFAULT_PATH;
 }
 
-if (preg_match(PATH_PATTERN, $path) !== 1) {
-    fail("HEALTHCHECK_PATH is not an absolute URL path without a query: {$path}");
+if (preg_match(PATH_PATTERN, $path) !== 1 || preg_match(DOT_SEGMENT_PATTERN, $path) === 1) {
+    fail("HEALTHCHECK_PATH is not an absolute URL path without a query and without a . or .. segment: {$path}");
 }
 
 $target = '127.0.0.1:' . (int) $port;

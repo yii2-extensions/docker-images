@@ -54,6 +54,9 @@ readonly FRANKENPHP_DEFAULT_HEALTHCHECK_PATH=/.healthz
 # A path of the characters the health check sends as they are, without a query, which Caddy's path matcher ignores, and
 # without *, which it reads as a wildcard (healthcheck.php checks the same)
 readonly FRANKENPHP_HEALTHCHECK_PATH_PATTERN='^/[A-Za-z0-9/_.~-]*$'
+# A . or .. segment, which Caddy removes from the request path but not from the path matcher, so the health check would
+# get the hidden path's 403 or the application's answer instead of Caddy's own (healthcheck.php checks the same)
+readonly FRANKENPHP_HEALTHCHECK_DOT_SEGMENT_PATTERN='/\.\.?(/|$)'
 # Workers per CPU when FRANKENPHP_WORKER_COUNT is unset or empty, FrankenPHP's own default
 readonly FRANKENPHP_WORKERS_PER_CPU=2
 # Runs FrankenPHP and bounds its stop at FRANKENPHP_STOP_TIMEOUT
@@ -173,9 +176,10 @@ flavor_configure() {
     fi
     export FRANKENPHP_STOP_TIMEOUT="$((10#$FRANKENPHP_STOP_TIMEOUT))"
 
-    if [[ ! "$HEALTHCHECK_PATH" =~ $FRANKENPHP_HEALTHCHECK_PATH_PATTERN ]]; then
+    if [[ ! "$HEALTHCHECK_PATH" =~ $FRANKENPHP_HEALTHCHECK_PATH_PATTERN ||
+        "$HEALTHCHECK_PATH" =~ $FRANKENPHP_HEALTHCHECK_DOT_SEGMENT_PATTERN ]]; then
         log ERROR "HEALTHCHECK_PATH must be an absolute URL path of letters, digits and / _ . ~ -, without a query" \
-            "(got '${HEALTHCHECK_PATH}')"
+            "and without a . or .. segment (got '${HEALTHCHECK_PATH}')"
         log INFO "Remedy: unset HEALTHCHECK_PATH or set the path the Caddyfile answers for the health check, for" \
             "example ${FRANKENPHP_DEFAULT_HEALTHCHECK_PATH}"
         exit 1

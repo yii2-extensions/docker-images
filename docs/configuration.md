@@ -532,7 +532,8 @@ the mode and the bound of the stop. A missing `FRANKENPHP_CADDYFILE` file stops 
 port other than 1 to 65535, a mode other than `classic` and `worker`, a worker count that is not a positive number, a
 restart count that is not a number, an admin address that is not `off`, `unix//` with an absolute path or a loopback
 address on another port than the HTTP server (`localhost`, `127.x.x.x` or `[::1]`), a stop bound that is not a number of
-seconds, and a `HEALTHCHECK_PATH` with a query or other characters than letters, digits and `/ _ . ~ -`.
+seconds, and a `HEALTHCHECK_PATH` with a query, with other characters than letters, digits and `/ _ . ~ -`, or with a
+`.` or `..` segment, which Caddy removes from the request path but not from the path the Caddyfile matches.
 
 The variables of the upstream image, `SERVER_NAME`, `SERVER_ROOT`, `FRANKENPHP_CONFIG`, `CADDY_GLOBAL_OPTIONS`,
 `CADDY_EXTRA_CONFIG` and `CADDY_SERVER_EXTRA_DIRECTIVES`, mean something only to a Caddyfile that reads them; the
@@ -614,10 +615,11 @@ application's own directives inside the site block, for example a `header` with 
 `@static` matcher with `header Cache-Control` for files whose names change with their content.
 
 **What the image's Caddyfile serves.** A file of the public directory that exists is served as it is, compressed with
-zstd, Brotli or gzip when the client accepts it; every other path goes to the entry script, `/index.php/<path>` with
-path info. It refuses with 403 the hidden files and directories (`.htaccess`, `.git`, `.env`), except `/.well-known/`,
-and every PHP file but the entry script, also below `uploads/`, so only the entry script runs, as in the other web
-flavors. Answers get `X-Content-Type-Options: nosniff`, `X-Frame-Options: SAMEORIGIN` and
+zstd, Brotli or gzip when the client accepts it; every other path goes to the entry script, `/index.php` without path
+info (`/site/about` keeps its request URI, from which Yii reads the route), and a request for `/index.php/<path>` passes
+`/<path>` as path info. It refuses with 403 the hidden files and directories (`.htaccess`, `.git`, `.env`), except
+`/.well-known/`, and every PHP file but the entry script, also below `uploads/`, so only the entry script runs, as in
+the other web flavors. Answers get `X-Content-Type-Options: nosniff`, `X-Frame-Options: SAMEORIGIN` and
 `Referrer-Policy: strict-origin-when-cross-origin` unless the application sets them, and no `Server` header; PHP sends
 no `X-Powered-By` (`PHP_EXPOSE=0`). It sets no Content-Security-Policy and no cache lifetime for static files, which
 depend on the application. HTTP/2 without TLS (h2c) is answered to clients that use it with prior knowledge, as reverse

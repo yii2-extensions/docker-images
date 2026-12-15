@@ -215,7 +215,7 @@ listening() {
     start_app
 
     assert_equal 'body { color: red; }' "$(http_get /site.css)"
-    assert_json "$(http_get /site/about)" '.uri == "/site/about" and .script_name == "/index.php"'
+    assert_json "$(http_get /site/about)" '.uri == "/site/about" and .script_name == "/index.php" and .path_info == ""'
     assert_json "$(http_get /index.php/site/about)" '.path_info == "/site/about" and .script_name == "/index.php"'
 }
 
@@ -261,7 +261,7 @@ listening() {
     start_app
 
     assert_equal 2 "$(curl --silent --output /dev/null --write-out '%{http_version}' --http2-prior-knowledge \
-        "${HTTP_URL}/site/index")"
+        --max-time 10 "${HTTP_URL}/site/index")"
 }
 
 @test "serves on the port FRANKENPHP_HTTP_PORT names" {
@@ -305,9 +305,15 @@ listening() {
 
     # Caddy may listen before the workers have booted: such a request waits for a worker. Before Caddy listens, Docker's
     # port proxy accepts the connection and resets it, so every error is retried.
-    run -0 --separate-stderr curl --silent --show-error --max-time 20 --retry 80 --retry-delay 0 --retry-all-errors \
-        --retry-max-time 20 "${HTTP_URL}/site/index"
-    assert_json "$output" '.fixture == "ok"'
+    local deadline=$((SECONDS + 20)) body
+    until body="$(http_get /site/index 2>/dev/null)"; do
+        if ((SECONDS >= deadline)); then
+            printf 'No answer within 20 seconds.\n' >&2
+            return 1
+        fi
+        sleep 0.1
+    done
+    assert_json "$body" '.fixture == "ok"'
     wait_until_ready
 }
 
@@ -335,8 +341,8 @@ listening() {
     local before after
     http_get /site/index >/dev/null
     before="$(worker_header /site/index)"
-    run -0 docker exec "$APP" curl --silent --fail --unix-socket /tmp/frankenphp-admin.sock --request POST \
-        http://localhost/frankenphp/workers/restart
+    run -0 docker exec "$APP" curl --silent --fail --max-time 10 --unix-socket /tmp/frankenphp-admin.sock \
+        --request POST http://localhost/frankenphp/workers/restart
     wait_until_ready
     after="$(worker_header /site/index)"
 
@@ -394,6 +400,9 @@ listening() {
     # A path the Caddyfile refuses, like every PHP file but the entry script
     run -1 docker exec --env HEALTHCHECK_PATH=/missing.php "$APP" healthcheck
     assert_contains "$output" "FrankenPHP answered 403 for /missing.php"
+    # A dot segment, which Caddy removes from the request path but not from the path the Caddyfile matches
+    run -1 docker exec --env HEALTHCHECK_PATH=/probe/../ping "$APP" healthcheck
+    assert_contains "$output" "without a . or .. segment: /probe/../ping"
 }
 
 @test "fails the healthcheck, and says why, when FrankenPHP does not run" {
@@ -432,7 +441,7 @@ listening() {
     assert_json "$(http_get /site/index)" '.uid == 33'
 }
 
-@test "serves with a read-only root filesystem, no capabilities and no-new-privileges, logging no error, as any user" {
+@test "serves read-only as any user, logging no error, without capabilities and with no-new-privileges when not root" {
     prepare_app
 
     # The image's own user www-data (no --user) and any user id, which need no capability
@@ -547,19 +556,25 @@ listening() {
 
 @test "restores the defaults of the image environment, the values its Caddyfile and PHP settings read" {
     # The defaults the entrypoint restores must be those of the image, so the two cannot drift apart
-    local name expected
+    local environment name expected
+    environment="$(docker image inspect --format '{{range .Config.Env}}{{println .}}{{end}}' "$IMAGE")"
     for name in FRANKENPHP_HTTP_PORT FRANKENPHP_MODE FRANKENPHP_MAX_REQUESTS FRANKENPHP_ADMIN_ADDRESS \
         FRANKENPHP_STOP_TIMEOUT PHP_MAX_EXECUTION_TIME PHP_MAX_FILE_UPLOADS PHP_MAX_INPUT_TIME PHP_MAX_INPUT_VARS \
         PHP_MEMORY_LIMIT PHP_POST_MAX_SIZE PHP_UPLOAD_MAX_FILESIZE PHP_DISPLAY_ERRORS PHP_EXPOSE PHP_ALLOW_URL_FOPEN \
         PHP_ALLOW_URL_INCLUDE PHP_DATE_TIMEZONE PHP_DISABLE_FUNCTIONS; do
-        expected="$(docker image inspect --format '{{range .Config.Env}}{{println .}}{{end}}' "$IMAGE" |
-            sed -n "s/^${name}=//p")"
+        if ! grep -q "^${name}=" <<<"$environment"; then
+            printf 'The image environment does not set %s.\n' "$name" >&2
+            return 1
+        fi
+        expected="$(sed -n "s/^${name}=//p" <<<"$environment")"
 
         run -0 run_container "${name}=" -- bash -c "printf 'value=[%s]\n' \"\${${name}}\""
 
         if [[ "$name" == PHP_DISABLE_FUNCTIONS ]]; then
-            # empty disables no function, a value of its own
-            expected=""
+            # empty disables no function, a value of its own; removed, the variable gets the image's default back
+            assert_equal "value=[]" "$(grep -E '^value=\[' <<<"$output")" "Empty ${name}"
+            unset PHP_DISABLE_FUNCTIONS
+            run -0 run_container --env PHP_DISABLE_FUNCTIONS -- bash -c 'printf "value=[%s]\n" "$PHP_DISABLE_FUNCTIONS"'
         fi
         assert_equal "value=[${expected}]" "$(grep -E '^value=\[' <<<"$output")" "Restored ${name}"
     done
@@ -573,7 +588,8 @@ listening() {
         FRANKENPHP_WORKER_COUNT=0 FRANKENPHP_WORKER_COUNT=two FRANKENPHP_MAX_REQUESTS=-1 \
         FRANKENPHP_ADMIN_ADDRESS=0.0.0.0:2019 FRANKENPHP_ADMIN_ADDRESS=localhost:8080 \
         FRANKENPHP_ADMIN_ADDRESS=unix/tmp/admin.sock FRANKENPHP_STOP_TIMEOUT=7s HEALTHCHECK_PATH=health \
-        'HEALTHCHECK_PATH=/health?full=1' 'HEALTHCHECK_PATH=/health*'; do
+        'HEALTHCHECK_PATH=/health?full=1' 'HEALTHCHECK_PATH=/health*' HEALTHCHECK_PATH=/probe/../.healthz \
+        HEALTHCHECK_PATH=/./health; do
         run -1 run_app "$setting"
 
         assert_contains "$output" "${setting%%=*}"
@@ -589,7 +605,7 @@ listening() {
     start_app FRANKENPHP_ADMIN_ADDRESS=localhost:2019
 
     assert_equal open "$(listening 2019)" "Admin port 2019"
-    run -0 docker exec "$APP" curl --silent --fail http://localhost:2019/config/
+    run -0 docker exec "$APP" curl --silent --fail --max-time 10 http://localhost:2019/config/
 }
 
 @test "runs the startup hooks of /etc/entrypoint.d without arguments before FrankenPHP starts" {
@@ -744,6 +760,9 @@ listening() {
             stop_during_slow_request_timed 20 busy
 
             assert_equal "" "$REQUEST_BODY" "Answer to the cut request as ${user:-www-data}, ${mode}"
+            # 52 (no answer) or 56 (connection reset), whichever the port proxy of the host makes of the cut; never 28,
+            # the deadline of the client itself
+            assert_contains " 52 56 " " ${REQUEST_STATUS} "
             assert_equal 143 "$STOP_EXIT_CODE" "Exit code after docker stop as ${user:-www-data}, ${mode}"
             assert_less_than 6500 "$EXIT_MILLISECONDS" "Milliseconds until the exit as ${user:-www-data}, ${mode}"
             assert_less_than "$EXIT_MILLISECONDS" 9000 "Milliseconds until the exit as ${user:-www-data}, ${mode}"
@@ -761,6 +780,9 @@ listening() {
     stop_during_slow_request 20 busy
 
     assert_equal "" "$REQUEST_BODY" "Answer to the request the runtime killed"
+    # 52 (no answer) or 56 (connection reset), whichever the port proxy of the host makes of the cut; never 28, the
+    # deadline of the client itself
+    assert_contains " 52 56 " " ${REQUEST_STATUS} "
     assert_equal 137 "$STOP_EXIT_CODE" "Exit code after docker stop"
     assert_contains "$(container_stderr)" "FrankenPHP waits for the requests in flight however long they take"
 }
@@ -780,10 +802,12 @@ listening() {
         sleep 0.25
     done
 
-    local started=$SECONDS
+    # Timed by the container's own record of its exit, which docker stop may report seconds later on a loaded host
+    local started finished
+    started="$(date +%s%N)"
     docker stop "$CONTAINER" >/dev/null
-    local took=$((SECONDS - started))
+    finished="$(date -d "$(docker inspect --format '{{.State.FinishedAt}}' "$CONTAINER")" +%s%N)"
 
     assert_equal 143 "$(docker inspect --format '{{.State.ExitCode}}' "$CONTAINER")" "Exit code after docker stop"
-    assert_less_than "$took" 3 "Seconds docker stop took"
+    assert_less_than $(((finished - started) / 1000000)) 3000 "Milliseconds until the exit"
 }

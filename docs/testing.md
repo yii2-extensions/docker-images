@@ -162,16 +162,17 @@ registry already holds is not uploaded again), pulls that digest and runs the su
 lists by digest only from the digests that passed; it fails when a planned or pushed manifest list holds any image or
 attestation other than those of the tested digests of its own target. It reads each list back by its digest right after
 pushing it; GHCR has answered such a read with "not found" for a list that appeared seconds later, so that one read is
-tried again up to `BAKE_READ_ATTEMPTS` times (default 4), after `BAKE_READ_RETRY_DELAY` seconds (default 2) doubled for
-each retry, with a warning per retry, and a list that never appears still fails the job. It then signs those manifest
-lists (see [Verify an image](../README.md#verify-an-image)), storing the signatures in the `signatures` package, one
-list at a time, trying a failed signature again and skipping a list that an earlier run already signed, and only then
-moves the tags to them, so no tag points to an unsigned list. Before any tag moves, the tag job verifies every signature
-again without credentials, as a user does. GHCR creates a package private, so the first release that creates the
-`signatures` package fails there with nothing tagged: make the package public in its settings, then run the failed `Tag`
-job again. The registry build cache lives in the `buildcache` package, one tag per PHP version and architecture. Neither
-is an image: they are packages of their own so that the page of each image package lists image tags only. bats-core is
-checked out at a pinned commit; the scripts are `.github/scripts/bake-test.sh`, `.github/scripts/bake-merge.sh`,
+made up to `BAKE_READ_ATTEMPTS` times in all (default 4: the first read and three retries), the first retry after
+`BAKE_READ_RETRY_DELAY` seconds (default 2) and each further retry after twice the previous delay, with a warning per
+retry, and a list that never appears still fails the job. It then signs those manifest lists (see
+[Verify an image](../README.md#verify-an-image)), storing the signatures in the `signatures` package, one list at a
+time, trying a failed signature again and skipping a list that an earlier run already signed, and only then moves the
+tags to them, so no tag points to an unsigned list. Before any tag moves, the tag job verifies every signature again
+without credentials, as a user does. GHCR creates a package private, so the first release that creates the `signatures`
+package fails there with nothing tagged: make the package public in its settings, then run the failed `Tag` job again.
+The registry build cache lives in the `buildcache` package, one tag per PHP version and architecture. Neither is an
+image: they are packages of their own so that the page of each image package lists image tags only. bats-core is checked
+out at a pinned commit; the scripts are `.github/scripts/bake-test.sh`, `.github/scripts/bake-merge.sh`,
 `.github/scripts/release-sign.sh` and `.github/scripts/release-tag.sh`.
 
 ### What each test checks
@@ -477,7 +478,7 @@ Every test of this file applies to the `frankenphp` flavor only.
 | fails the healthcheck, and says why, when FrankenPHP does not run                                             | [Health checks][], [FrankenPHP][] (health check)   |
 | runs FrankenPHP as www-data by default, and as any --user UID:GID                                             | [Users and privileges][]                           |
 | starts as root with --user root and runs FrankenPHP as www-data                                               | [Users and privileges][]                           |
-| serves with a read-only root filesystem, no capabilities and no-new-privileges, logging no error, as any user | [Users and privileges][]                           |
+| serves read-only as any user, logging no error, without capabilities and with no-new-privileges when not root | [Users and privileges][]                           |
 | keeps the FrankenPHP binary free of file capabilities                                                         | [Users and privileges][]                           |
 | uses the image's Caddyfile without one of the application, and says so                                        | [FrankenPHP][] (Caddyfile)                         |
 | uses the application's Caddyfile, which reads the image's variables, and logs which file it uses              | [FrankenPHP][] (Caddyfile)                         |

@@ -298,6 +298,8 @@ milliseconds_until_docker_healthy() {
 # Sends a request to APP for the fixture's web/slow.php in the background: it takes the given seconds, sleeping, or with
 # `busy` computing, which a signal cannot cut short. Waits until PHP runs it (the marker file the fixture creates, up to
 # 10 seconds) and fails when it does not start in time or has already ended. finish_slow_request collects the answer.
+# The client waits up to 30 seconds, longer than the request and than a stop may take, so a request that ends without
+# an answer was cut by the server, not by the client's own deadline.
 start_slow_request() {
     local marker="slow-${CONTRACT_RUN_ID}-${BATS_SUITE_TEST_NUMBER}-${RANDOM}" query="seconds=$1" path=/slow.php
     local deadline=$((SECONDS + 10))
@@ -309,7 +311,7 @@ start_slow_request() {
     if [[ "$IMAGE_FLAVOR" =~ ^(fpm|road-runner|frankenphp)$ ]]; then
         path=/slow
     fi
-    http_get "${path}?${query}&marker=${marker}" >"${BATS_TEST_TMPDIR}/request-body" 2>/dev/null &
+    http_get "${path}?${query}&marker=${marker}" --max-time 30 >"${BATS_TEST_TMPDIR}/request-body" 2>/dev/null &
     SLOW_REQUEST=$!
     until docker exec "$APP" test -e "/tmp/${marker}.started" 2>/dev/null; do
         if ((SECONDS >= deadline)); then
@@ -326,10 +328,12 @@ start_slow_request() {
 
 # Usage: finish_slow_request
 # Waits for the request of start_slow_request and sets REQUEST_BODY to the whole answer it received, empty when the
-# connection closed without one.
+# connection closed without one, and REQUEST_STATUS to the exit status of curl (52 when the server closed the
+# connection without an answer, 56 when it was reset, 28 when the client's own deadline ended it).
 # shellcheck disable=SC2034 # the tests read the variables it sets
 finish_slow_request() {
-    wait "$SLOW_REQUEST" || true
+    REQUEST_STATUS=0
+    wait "$SLOW_REQUEST" || REQUEST_STATUS=$?
     REQUEST_BODY="$(<"${BATS_TEST_TMPDIR}/request-body")"
 }
 
