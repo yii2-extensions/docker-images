@@ -46,13 +46,24 @@ variant_extensions() {
 }
 
 @test "leaves the optional extensions out of every variant, for install-extensions to add" {
+    local -a configured optional=()
+    local extension
+    mapfile -t configured < <(variant_extensions)
+
+    # A build with its own lists may name one of them (PHP_EXTENSIONS, PHP_EXTENSIONS_DEV): its variant loads it then.
+    for extension in memcached mongodb oci8 pdo_oci pdo_sqlsrv soap sqlsrv tidy yaml; do
+        if [[ " ${configured[*]} " != *" ${extension} "* ]]; then
+            optional+=("$extension")
+        fi
+    done
+
     # shellcheck disable=SC2016 # PHP code, its variables are not shell variables
     run -0 run_in_image php -r '
         foreach (array_slice($argv, 1) as $extension) {
             if (extension_loaded($extension)) {
                 echo "loaded: {$extension}\n";
             }
-        }' memcached mongodb oci8 pdo_oci pdo_sqlsrv soap sqlsrv tidy yaml
+        }' "${optional[@]}"
 
     assert_equal "" "$output" "Optional extensions loaded by the ${IMAGE_VARIANT} image"
 }
