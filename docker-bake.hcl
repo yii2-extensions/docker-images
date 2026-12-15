@@ -65,16 +65,23 @@ variable "SOURCE_DATE_EPOCH" {
 }
 
 # Image flavors, each a Dockerfile target and an image repository: Apache in front of PHP-FPM, PHP-FPM alone, the PHP
-# command line, and RoadRunner. Their titles, descriptions and io.github.yii2-extensions.flavor labels live in the
-# Dockerfile.
+# command line, RoadRunner, and FrankenPHP. Their titles, descriptions and io.github.yii2-extensions.flavor labels live
+# in the Dockerfile.
 variable "FLAVORS" {
-  default = ["apache", "fpm", "cli", "road-runner"]
+  default = ["apache", "fpm", "cli", "road-runner", "frankenphp"]
 }
 
 # RoadRunner release copied into the road-runner flavor (ghcr.io/roadrunner-server/roadrunner:<version>); also the
 # default of the Dockerfile's ROADRUNNER_VERSION argument, keep both the same. Dependabot does not track it.
 variable "ROADRUNNER_VERSION" {
   default = "3.4.0"
+}
+
+# FrankenPHP release of the frankenphp flavor, whose upstream image dunglas/frankenphp:<version>-php<PHP>-trixie is the
+# base of its extension stages; also the default of the Dockerfile's FRANKENPHP_VERSION argument, keep both the same.
+# Dependabot does not track it.
+variable "FRANKENPHP_VERSION" {
+  default = "1.14.1"
 }
 
 # Supported PHP versions. "base" is the tag prefix of the upstream php image; a version whose "base" differs from
@@ -134,10 +141,14 @@ function "build_args" {
   )
 }
 
-# Build arguments of a flavor beyond those of its PHP version and variant: the RoadRunner release of road-runner.
+# Build arguments of a flavor beyond those of its PHP version and variant: the RoadRunner release of road-runner, the
+# FrankenPHP release of frankenphp.
 function "flavor_args" {
   params = [flavor]
-  result = flavor == "road-runner" ? { ROADRUNNER_VERSION = ROADRUNNER_VERSION } : {}
+  result = merge(
+    flavor == "road-runner" ? { ROADRUNNER_VERSION = ROADRUNNER_VERSION } : {},
+    flavor == "frankenphp" ? { FRANKENPHP_VERSION = FRANKENPHP_VERSION } : {},
+  )
 }
 
 # Tags of an image: rolling, frozen when VERSION is set, and "latest" for the prod variant of LATEST_PHP.

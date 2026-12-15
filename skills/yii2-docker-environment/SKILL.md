@@ -8,12 +8,13 @@ metadata:
 
 # Run and validate a Yii Docker environment
 
-Use the application's instructions and actual PHP/Composer constraints. These are PHP images in four flavors, not a Yii
+Use the application's instructions and actual PHP/Composer constraints. These are PHP images in five flavors, not a Yii
 installer or Composer package: `apache` (Apache in front of PHP-FPM), `fpm` (PHP-FPM alone, FastCGI on port 9000 behind
-a web server in another container), `cli` (the PHP command line) and `road-runner` (RoadRunner serving HTTP on port 8080
-through PHP worker processes), each its own package (`ghcr.io/yii2-extensions/<flavor>`) with the same tags; the
-`io.github.yii2-extensions.flavor` label names it, and an image without that label is an `apache` image. Do not change
-Dockerfiles, daemon configuration or release workflows just to make a local validation pass.
+a web server in another container), `cli` (the PHP command line), `road-runner` (RoadRunner serving HTTP on port 8080
+through PHP worker processes) and `frankenphp` (FrankenPHP serving HTTP on port 8080, in classic or worker mode), each
+its own package (`ghcr.io/yii2-extensions/<flavor>`) with the same tags; the `io.github.yii2-extensions.flavor` label
+names it, and an image without that label is an `apache` image. Do not change Dockerfiles, daemon configuration or
+release workflows just to make a local validation pass.
 
 ## Consult the canonical guides
 
@@ -47,8 +48,8 @@ another Yii Docker project's tags or configuration.
 2. Inspect the requested registry manifest before pulling a new tag. Match the application's PHP constraints and
    required tools to the README variant table, and its web server to the flavor: `apache` serves HTTP itself, `fpm`
    needs a web server container that passes the entry script over FastCGI, `road-runner` serves HTTP itself through the
-   application's RoadRunner worker, `cli` serves nothing. Experimental Bake targets do not imply a published registry
-   tag.
+   application's RoadRunner worker, `frankenphp` serves HTTP itself and runs the entry script (a worker script in its
+   worker mode), `cli` serves nothing. Experimental Bake targets do not imply a published registry tag.
 3. Inspect the application's bootstrap, lockfile, mounts and test commands before starting it. Determine what reads
    `YII_ENV`/`YII_DEBUG`; do not assume environment variables override PHP constants.
 4. Use the host UID:GID for Linux bind mounts. Account for hidden image files under a project mount and for the
@@ -117,6 +118,13 @@ These defaults look like faults but are image contracts; report them instead of 
   then exits with status 1, up to `ROADRUNNER_STOP_TIMEOUT` (default the grace period plus 2 seconds): a request still
   running then is cut, a warning names the bound, and the container exits with status 143. The workers keep the code in
   memory.
+- The `frankenphp` flavor uses the application's `Caddyfile` (or `FRANKENPHP_CADDYFILE`, or the image's
+  `/etc/frankenphp/Caddyfile`) as it is: the file must serve `http://:{$FRANKENPHP_HTTP_PORT}` and answer
+  `{$HEALTHCHECK_PATH}` (default `/.healthz`) to the loopback address itself, otherwise the health check fails; the
+  entrypoint logs which file it uses, which variables it does not read, and each upstream variable (`SERVER_NAME`,
+  `FRANKENPHP_CONFIG`) that is set but ignored. `FRANKENPHP_MODE=worker` needs an entry script that calls
+  `frankenphp_handle_request()`; such a script answers 500 in the default classic mode. A request still running
+  `FRANKENPHP_STOP_TIMEOUT` seconds (default 7) after `docker stop` is cut and the container exits with status 143.
 
 ## Clean up and report
 

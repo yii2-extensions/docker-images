@@ -29,6 +29,11 @@ indent_size = 2
 [*.hcl]
 indent_size = 2
 
+# Caddyfiles are indented with tabs, as `caddy fmt` writes them; Caddy warns about any other format at every start.
+[Caddyfile]
+indent_style = tab
+indent_size = unset
+
 [*.md]
 indent_size = unset
 trim_trailing_whitespace = false

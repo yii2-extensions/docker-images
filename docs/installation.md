@@ -1,9 +1,9 @@
 # Install a Docker environment
 
-These images provide PHP, Composer and optional development tools for an existing Yii application, in four flavors:
+These images provide PHP, Composer and optional development tools for an existing Yii application, in five flavors:
 Apache in front of PHP-FPM (`apache`), PHP-FPM alone behind a web server of your choice (`fpm`), the PHP command line
-(`cli`), and RoadRunner serving HTTP through PHP worker processes (`road-runner`). They are not PHP extensions and are
-not installed with `composer require`.
+(`cli`), RoadRunner serving HTTP through PHP worker processes (`road-runner`), and FrankenPHP serving HTTP with PHP in
+its own threads (`frankenphp`). They are not PHP extensions and are not installed with `composer require`.
 
 ## Requirements
 
@@ -14,6 +14,8 @@ not installed with `composer require`.
 - For the `fpm` flavor, a web server container that talks FastCGI, such as nginx.
 - For the `road-runner` flavor, an application that runs the RoadRunner worker loop, with the Composer packages
   `roadrunner/http` and a PSR-7 implementation such as `nyholm/psr7`.
+- For the worker mode of the `frankenphp` flavor, an entry script that runs the FrankenPHP worker loop
+  (`frankenphp_handle_request()`); its default classic mode runs any entry script.
 - A PHP version compatible with that application's Composer constraints. The image does not select a Yii version.
 - Network access to GHCR for pulls and to dependency sources if Composer must install packages.
 
@@ -30,10 +32,12 @@ docker buildx version
 
 Read the [flavor](../README.md#flavors), [tag](../README.md#tags) and [variant](../README.md#variants) tables. Each
 flavor is its own package with the same tags: `ghcr.io/yii2-extensions/apache`, `ghcr.io/yii2-extensions/fpm`,
-`ghcr.io/yii2-extensions/cli` and `ghcr.io/yii2-extensions/road-runner`. PHP 8.3, 8.4, 8.5 and 8.6 have `prod`, `dev`
-and `full` variants; the PHP 8.6 images, published from v2.7.0, are thread-safe (ZTS) and have fewer extensions, without
-Xdebug (see the variant table). `latest` currently selects PHP 8.5 `prod`, which skips Composer at startup and is not
-the development default. The `fpm` and `cli` packages exist from v2.6.0, the `road-runner` package from v2.8.0.
+`ghcr.io/yii2-extensions/cli`, `ghcr.io/yii2-extensions/road-runner` and `ghcr.io/yii2-extensions/frankenphp`. PHP 8.3,
+8.4, 8.5 and 8.6 have `prod`, `dev` and `full` variants; the PHP 8.6 images, published from v2.7.0, are thread-safe
+(ZTS) and have fewer extensions, without Xdebug (see the variant table), and the `frankenphp` images are thread-safe in
+every PHP version. `latest` currently selects PHP 8.5 `prod`, which skips Composer at startup and is not the development
+default. The `fpm` and `cli` packages exist from v2.6.0, the `road-runner` package from v2.8.0, the `frankenphp` package
+from v2.10.0.
 
 ```bash
 docker buildx imagetools inspect ghcr.io/yii2-extensions/apache:8.5-debian-dev-v2.0.0
@@ -55,8 +59,8 @@ pin a digest for longer, pin the digest of a frozen tag.
 
 ## Match the document root
 
-The `fpm`, `cli` and `road-runner` flavors default to `/app` with its `public/` directory, which the Yii 22.0 basic
-template uses; this section concerns the `apache` flavor, which defaults to `/var/www/app/web`. The
+The `fpm`, `cli`, `road-runner` and `frankenphp` flavors default to `/app` with its `public/` directory, which the Yii
+22.0 basic template uses; this section concerns the `apache` flavor, which defaults to `/var/www/app/web`. The
 [Yii 22.0 basic template on branch `22`](https://github.com/yiisoft/yii2-app-basic/tree/22/public) uses `public/`
 instead; templates with `web/index.php` use the image default. From the Yii 22.0 application's root, prepare its
 writable directories and pass its actual document root:
@@ -88,12 +92,12 @@ that separate from pulling a runtime image.
 ## Start the application
 
 Use the [README quick start](../README.md#quick-start) for `docker run` or Compose, and its
-[nginx](../README.md#php-fpm-behind-nginx), [RoadRunner](../README.md#roadrunner) and
-[command line](../README.md#console-commands-and-queue-workers) sections for the `fpm`, `road-runner` and `cli` flavors.
-On Linux, run as your host UID:GID and grant that user access to the mounted project. The entrypoint creates `runtime/`
-and the `assets/` and `uploads/` directories of the public directory (`web/` in `apache`, `public/` in the other
-flavors); Composer also needs write access when it installs dependencies. Avoid root startup on a developer checkout:
-its Composer permission repair can recursively change project ownership.
+[nginx](../README.md#php-fpm-behind-nginx), [RoadRunner](../README.md#roadrunner), [FrankenPHP](../README.md#frankenphp)
+and [command line](../README.md#console-commands-and-queue-workers) sections for the `fpm`, `road-runner`, `frankenphp`
+and `cli` flavors. On Linux, run as your host UID:GID and grant that user access to the mounted project. The entrypoint
+creates `runtime/` and the `assets/` and `uploads/` directories of the public directory (`web/` in `apache`, `public/`
+in the other flavors); Composer also needs write access when it installs dependencies. Avoid root startup on a developer
+checkout: its Composer permission repair can recursively change project ownership.
 
 An arbitrary UID has a temporary Composer home during automatic installation. For a manual Composer command, set a
 writable cache explicitly as shown in [usage examples](examples.md#composer-and-console-commands).

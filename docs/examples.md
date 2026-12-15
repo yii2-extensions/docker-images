@@ -1,8 +1,8 @@
 # Use the images with an application
 
 The commands below assume the [quick start](../README.md#quick-start) container named `app` of the `apache` flavor and
-an application mounted at `/var/www/app`, unless a section names another flavor. The `fpm`, `cli` and `road-runner`
-flavors mount the application at `/app`. Use your actual container name for another environment.
+an application mounted at `/var/www/app`, unless a section names another flavor. The `fpm`, `cli`, `road-runner` and
+`frankenphp` flavors mount the application at `/app`. Use your actual container name for another environment.
 
 ## Composer and console commands
 
@@ -83,6 +83,44 @@ fails: no answer on `ROADRUNNER_STATUS_ADDRESS` (the configuration file must set
 worker. RoadRunner logs JSON lines to standard error, a line per request and what the workers print on standard error
 among them, PHP errors included; a worker must print nothing else on standard output. See
 [RoadRunner](configuration.md#roadrunner) for the variables and a complete `.rr.yaml`.
+
+## FrankenPHP
+
+The `frankenphp` flavor answers HTTP on port 8080 itself. Check which Caddyfile FrankenPHP reads, the mode, and whether
+it answers the health check:
+
+```bash
+docker compose logs app | grep -E 'FrankenPHP configuration|Mode:'
+docker compose exec app healthcheck
+docker compose exec app frankenphp version
+```
+
+The first line names the file (the application's `Caddyfile`, the file of `FRANKENPHP_CADDYFILE` or the image's
+`/etc/frankenphp/Caddyfile`) and the variables it is expected to read; a warning follows when the file does not read
+them, and one for each variable of the upstream image (`SERVER_NAME`, `FRANKENPHP_CONFIG`, ...) that is set but not
+read. `healthcheck` asks for `HEALTHCHECK_PATH` (default `/.healthz`) on `FRANKENPHP_HTTP_PORT` and prints why it fails.
+FrankenPHP logs JSON lines to standard error: a line per request, and the PHP errors of the requests as entries of the
+`http.handlers.php` logger.
+
+In the worker mode (`FRANKENPHP_MODE: worker`) the workers keep the application in memory. Restart the service after a
+code change, or turn the admin API on with a Unix socket and restart only the workers:
+
+```yaml
+services:
+  app:
+    image: ghcr.io/yii2-extensions/frankenphp:8.5-debian-dev
+    environment:
+      FRANKENPHP_MODE: worker
+      FRANKENPHP_ADMIN_ADDRESS: unix//tmp/frankenphp-admin.sock
+```
+
+```bash
+docker compose exec app curl --fail --unix-socket /tmp/frankenphp-admin.sock -X POST \
+    http://localhost/frankenphp/workers/restart
+```
+
+Debug with Xdebug in the classic mode: in the worker mode it connects when a worker boots, not for each request. See
+[FrankenPHP](configuration.md#frankenphp) for the variables and a complete `Caddyfile`.
 
 ## Mounts and persistence
 
