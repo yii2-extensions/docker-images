@@ -6,24 +6,30 @@
 #   fpm          PHP-FPM alone, FastCGI on port 9000, behind a web server in another container
 #   cli          PHP command line: console commands, queue workers, CI
 #   road-runner  RoadRunner serving HTTP on port 8080 through PHP worker processes
+#   frankenphp   FrankenPHP serving HTTP on port 8080, in classic or worker mode
 #
 # Variants: full (testing), dev (development), prod (production), selected with BUILD_TYPE.
 # docker-bake.hcl builds one target per flavor, PHP version and variant.
 #
 # Build flow:
-#   ext-base -> ext-prod -> ext-dev -> ext-full   PHP, packages and extensions of each variant, shared by every flavor
+#   ext-base -> ext-prod -> ext-dev -> ext-full   PHP, packages and extensions of each variant, shared by the flavors
+#                                                 built on the upstream PHP image
 #   php-rootfs                                    fpm and cli root filesystem: toolchain purged, result verified
 #   road-runner-rootfs                            the same plus the sockets extension, for the road-runner flavor
 #   apache-packages                               Apache and supervisord on top of the extensions
 #   apache-json                                   native JSON log module, compiled against that Apache
 #   apache-rootfs                                 apache root filesystem: toolchain and Apache SDK purged, verified
+#   frankenphp-ext-base -> ... -> frankenphp-ext-full
+#                                                 the same extension stages on the upstream FrankenPHP image, whose
+#                                                 thread-safe PHP the FrankenPHP binary is linked against
+#   frankenphp-rootfs                             frankenphp root filesystem: toolchain purged, file capability removed
 #   php-env -> fpm-env                            environment and labels shared by the flavors (metadata, no layer)
-#   apache, fpm, cli, road-runner                 the root filesystem as one layer, then small configuration layers
+#   apache, fpm, cli, road-runner, frankenphp     the root filesystem as one layer, then small configuration layers
 #   final                                         default target of a plain docker build: the apache image
 #
 # The fpm and cli images copy the same root filesystem stage, so when they are built together their first layer is
 # the same blob, which a host running both stores and pulls once. The road-runner image has its own, because it adds
-# the sockets extension.
+# the sockets extension, and so has the frankenphp image, built on another upstream image.
 #
 # Reproducible layers: two builds of the same sources and upstream images give the same layers, so a registry stores
 # and a host pulls only the layers whose content changed. docker-bake.hcl passes the constant SOURCE_DATE_EPOCH, which
@@ -45,6 +51,10 @@ ARG PHP_EXTENSIONS_FULL="oci8 pdo_oci pdo_sqlsrv sqlsrv tidy"
 # RoadRunner release of the road-runner flavor; docker-bake.hcl passes its ROADRUNNER_VERSION, keep both the same.
 # Dependabot does not track an image reference built from an argument.
 ARG ROADRUNNER_VERSION=3.4.0
+
+# FrankenPHP release of the frankenphp flavor (the upstream image dunglas/frankenphp:<version>-php<PHP>-trixie);
+# docker-bake.hcl passes its FRANKENPHP_VERSION, keep both the same. Dependabot does not track it either.
+ARG FRANKENPHP_VERSION=1.14.1
 
 #------------------------------------------------------------------------------
 # Build Tools
@@ -249,6 +259,107 @@ RUN --mount=type=bind,source=src/script/rootfs.sh,target=/mnt/rootfs \
     bash /mnt/rootfs verify
 
 #==============================================================================
+# Extensions of the frankenphp flavor: the steps of ext-base to ext-full on the upstream FrankenPHP image, whose binary
+# is linked against the thread-safe PHP of that image (built from php:<PHP>-zts-trixie, php:8.6-cli-trixie for 8.6).
+# A chain of its own, so the stages and cache keys of the chain above stay as they are.
+#==============================================================================
+FROM dunglas/frankenphp:${FRANKENPHP_VERSION}-php${PHP_BASE_TAG}-trixie AS frankenphp-ext-base
+
+SHELL ["/bin/bash", "-o", "pipefail", "-c"]
+
+ARG DEBIAN_FRONTEND=noninteractive
+
+# No GNU build ID in what the following stages link, as in ext-base
+ENV LDFLAGS="-Wl,--build-id=none"
+
+# Layer 01: Runtime packages, and the auto-installed package list the toolchain purge restores, as in ext-base
+RUN apt-get update && apt-get install -y --no-install-recommends \
+    ca-certificates \
+    curl \
+    openssl \
+    && apt-mark showauto >/usr/src/apt-auto-packages.txt \
+    && apt-get clean \
+    && rm -rf /var/lib/apt/lists/*
+
+# Layer 02: Install php-extension-installer tool, the release the other flavors use instead of the image's own
+COPY --from=installer /usr/bin/install-php-extensions /usr/local/bin/
+
+FROM frankenphp-ext-base AS frankenphp-ext-prod
+
+ARG DEBIAN_FRONTEND=noninteractive
+ARG IPE_GD_WITHOUTAVIF=1
+ARG SOURCE_DATE_EPOCH
+ARG PHP_EXTENSIONS_PROD
+
+# Layer 03: Production extensions
+# hadolint ignore=SC2086
+RUN install-php-extensions ${PHP_EXTENSIONS_PROD}
+
+FROM frankenphp-ext-prod AS frankenphp-ext-dev
+
+ARG DEBIAN_FRONTEND=noninteractive
+ARG PHP_EXTENSIONS_DEV
+ARG SOURCE_DATE_EPOCH
+
+# Layer 04: Development extensions
+# hadolint ignore=SC2086
+RUN install-php-extensions ${PHP_EXTENSIONS_DEV}
+
+# Layer 05: Node.js and npm for front-end assets
+COPY --from=node /usr/local/bin/node /usr/local/bin/node
+COPY --from=node /usr/local/lib/node_modules/npm /usr/local/lib/node_modules/npm
+RUN ln -s ../lib/node_modules/npm/bin/npm-cli.js /usr/local/bin/npm \
+    && ln -s ../lib/node_modules/npm/bin/npx-cli.js /usr/local/bin/npx
+
+FROM frankenphp-ext-dev AS frankenphp-ext-full
+
+ARG DEBIAN_FRONTEND=noninteractive
+ARG PHP_EXTENSIONS_FULL
+ARG SOURCE_DATE_EPOCH
+
+# Layer 06: Full extensions
+# hadolint ignore=SC2086
+RUN install-php-extensions ${PHP_EXTENSIONS_FULL}
+
+#==============================================================================
+# Root filesystem of the frankenphp flavor
+#==============================================================================
+FROM frankenphp-ext-${BUILD_TYPE} AS frankenphp-rootfs
+
+ARG BUILD_TYPE
+ARG DEBIAN_FRONTEND=noninteractive
+
+# Layer 07: tini, the init process FrankenPHP and the commands run under (signals, orphaned processes)
+RUN apt-get update && apt-get install -y --no-install-recommends tini \
+    && apt-get clean \
+    && rm -rf /var/lib/apt/lists/*
+
+# Layer 08: Remove the compiler toolchain and PHP sources, and record the upstream PHP source
+RUN --mount=type=bind,source=src/script/rootfs.sh,target=/mnt/rootfs \
+    --mount=type=bind,source=src/script/install-extensions.sh,target=/mnt/install-extensions \
+    bash /mnt/rootfs purge
+
+# Layer 09: Integrity gate, fails the build when the purge broke a binary, an extension or PHP itself
+RUN --mount=type=bind,source=src/script/rootfs.sh,target=/mnt/rootfs \
+    --mount=type=bind,source=src/script/install-extensions.sh,target=/mnt/install-extensions \
+    bash /mnt/rootfs verify
+
+# Layer 10: FrankenPHP without the file capability cap_net_bind_service, which upstream adds so that a non-root user
+# can bind ports 80 and 443: with it the kernel refuses to run the binary under --cap-drop ALL or no-new-privileges,
+# and the image listens on port 8080. Removed here, in the stage the image copies as one layer, it costs no copy of
+# the 60 MB binary. Then the upstream files this image replaces or does not use: its Caddyfile, its demo application
+# and the Caddy directories /config and /data (XDG_CONFIG_HOME and XDG_DATA_HOME point to /tmp instead).
+RUN setcap -r /usr/local/bin/frankenphp \
+    && test -z "$(getcap /usr/local/bin/frankenphp)" \
+    && frankenphp version \
+    && rm -rf /app/public /config /data /etc/frankenphp/Caddyfile
+
+# Layer 11: Directories, as in php-rootfs
+RUN install -d -o www-data -g www-data /var/www/.composer /var/www/.composer/cache /var/www/.npm /app \
+    && install -d -m 1777 /run/yii2 \
+    && install -d -m 0755 /etc/entrypoint.d
+
+#==============================================================================
 # Environment and labels shared by the flavors (no layer: each flavor starts from one of these, then copies its root
 # filesystem as its first layer)
 #==============================================================================
@@ -271,7 +382,8 @@ ENV BUILD_TYPE=${BUILD_TYPE} \
     COMPOSER_HOME=/var/www/.composer
 
 # Image metadata labels of every flavor; each flavor adds its title, description and flavor key. created, revision and
-# version come from docker-bake.hcl.
+# version come from docker-bake.hcl. base.name names the upstream PHP image; a flavor built on another upstream image
+# (frankenphp) sets it again.
 LABEL io.github.yii2-extensions.build.type="${BUILD_TYPE}" \
     io.github.yii2-extensions.debian.version="trixie" \
     io.github.yii2-extensions.php.version="${PHP_VERSION}" \
@@ -607,6 +719,100 @@ HEALTHCHECK --interval=30s --timeout=5s --start-period=40s --start-interval=1s -
 # flight finish and exits with 0, or with 1 when they outlast ROADRUNNER_GRACE_PERIOD. A request still running after
 # ROADRUNNER_STOP_TIMEOUT seconds is cut and the container exits with 143, within Docker's default 10-second grace
 # period. A command given to docker run gets SIGTERM itself.
+STOPSIGNAL SIGTERM
+
+ENTRYPOINT ["entrypoint"]
+
+#==============================================================================
+# frankenphp: FrankenPHP serving HTTP on port 8080, in classic or worker mode
+#==============================================================================
+FROM php-env AS frankenphp
+
+ARG BUILD_TYPE
+ARG FRANKENPHP_VERSION
+ARG PHP_BASE_TAG
+ARG PHP_VERSION
+
+# Layer 01: Root filesystem as one layer: PHP, the extensions and the FrankenPHP binary of the upstream image
+# hadolint ignore=DL3067
+COPY --from=frankenphp-rootfs / /
+
+# The upstream environment FrankenPHP needs, which the flattening dropped: Go's cgo pointer check off, as upstream
+# sets it, and the Caddy state directories, in /tmp, which every user can write (the autosaved configuration, the
+# instance id and the locks; the image obtains no certificates).
+ENV GODEBUG=cgocheck=0 \
+    XDG_CONFIG_HOME=/tmp/frankenphp/config \
+    XDG_DATA_HOME=/tmp/frankenphp/data
+
+# Application directory and its public directory, relative to it; the port of the HTTP server, the mode (classic or
+# worker), the requests after which FrankenPHP restarts a PHP thread (0: never), the address of Caddy's admin API (off,
+# a Unix socket or a loopback address) and the seconds a stop may take before the requests still running are cut (0:
+# no limit). The Caddyfile reads them ({$VAR}): the image's /etc/frankenphp/Caddyfile does, an application's own
+# should. FRANKENPHP_WORKER_COUNT, the workers of the worker mode, is twice the CPUs when it is unset.
+ENV APP_BASE_DIR=/app \
+    APP_PUBLIC_DIR=public \
+    FRANKENPHP_HTTP_PORT=8080 \
+    FRANKENPHP_MODE=classic \
+    FRANKENPHP_MAX_REQUESTS=0 \
+    FRANKENPHP_ADMIN_ADDRESS=off \
+    FRANKENPHP_STOP_TIMEOUT=7
+
+# PHP settings of the requests FrankenPHP serves, with the names and defaults of the PHP-FPM pool of the apache and fpm
+# flavors (frankenphp.d/zz-frankenphp.ini reads them); the command line reads the variant's ini file alone
+ENV PHP_MAX_EXECUTION_TIME=30 \
+    PHP_MAX_FILE_UPLOADS=20 \
+    PHP_MAX_INPUT_TIME=60 \
+    PHP_MAX_INPUT_VARS=1000 \
+    PHP_MEMORY_LIMIT=256M \
+    PHP_POST_MAX_SIZE=50M \
+    PHP_UPLOAD_MAX_FILESIZE=50M \
+    PHP_DISPLAY_ERRORS=0 \
+    PHP_ERROR_REPORTING="E_ALL & ~E_DEPRECATED" \
+    PHP_EXPOSE=0 \
+    PHP_ALLOW_URL_FOPEN=0 \
+    PHP_ALLOW_URL_INCLUDE=0 \
+    PHP_DATE_TIMEZONE="UTC" \
+    PHP_DISABLE_FUNCTIONS="exec,passthru,shell_exec,system,proc_open,popen"
+
+# Layer 02: PHP configuration (the variant's, then the settings of the requests FrankenPHP serves, in a directory only
+# FrankenPHP scans) and the Caddyfile of an application without one
+COPY src/etc/php/${BUILD_TYPE}.ini /usr/local/etc/php/conf.d/99-app.ini
+COPY src/flavor/frankenphp/php/ /usr/local/etc/php/frankenphp.d/
+COPY src/flavor/frankenphp/Caddyfile /etc/frankenphp/Caddyfile
+
+# Layer 03: Entrypoint with its library, healthcheck command and extension installer, then the script that runs
+# FrankenPHP and bounds its stop (FRANKENPHP_STOP_TIMEOUT)
+COPY src/script/common/ src/flavor/frankenphp/common/ /usr/local/lib/yii2-docker/common/
+COPY --chmod=0755 src/script/entrypoint.sh /usr/local/bin/entrypoint
+COPY --chmod=0755 src/flavor/frankenphp/healthcheck.php /usr/local/bin/healthcheck
+COPY --chmod=0755 src/script/install-extensions.sh /usr/local/bin/install-extensions
+COPY --chmod=0755 src/flavor/frankenphp/frankenphp.sh /usr/local/lib/yii2-docker/yii2-frankenphp
+
+LABEL io.github.yii2-extensions.flavor="frankenphp" \
+    io.github.yii2-extensions.frankenphp.version="${FRANKENPHP_VERSION}" \
+    org.opencontainers.image.base.name="dunglas/frankenphp:${FRANKENPHP_VERSION}-php${PHP_BASE_TAG}-trixie" \
+    org.opencontainers.image.description="Debian Trixie + PHP ${PHP_VERSION} ZTS + FrankenPHP ${FRANKENPHP_VERSION} for Yii2 applications. Build type: ${BUILD_TYPE}" \
+    org.opencontainers.image.title="Yii2 FrankenPHP Docker Image"
+
+# Default of APP_BASE_DIR
+WORKDIR /app
+
+# FrankenPHP runs as www-data; --user <uid>:<gid> runs it as any user, --user root makes root initialize the container
+# and run FrankenPHP as www-data
+# hadolint ignore=DL3066
+USER www-data
+
+# Default of FRANKENPHP_HTTP_PORT
+EXPOSE 8080
+
+# Asks FrankenPHP for HEALTHCHECK_PATH, which the Caddyfile answers itself; every second while the container starts,
+# every 30 seconds after
+HEALTHCHECK --interval=30s --timeout=5s --start-period=40s --start-interval=1s --retries=3 CMD ["healthcheck"]
+
+# tini, the container's main process, passes SIGTERM on to FrankenPHP, which stops gracefully: it lets the requests in
+# flight finish and exits with 0. A request still running after FRANKENPHP_STOP_TIMEOUT seconds is cut and the
+# container exits with 143, within Docker's default 10-second grace period. A command given to docker run gets SIGTERM
+# itself.
 STOPSIGNAL SIGTERM
 
 ENTRYPOINT ["entrypoint"]

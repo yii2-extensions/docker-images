@@ -110,14 +110,14 @@ variant_extensions() {
 }
 
 @test "reports the errors of PHP_ERROR_REPORTING in web requests, every level but deprecations by default" {
-    only_for_flavors apache fpm
+    only_for_flavors apache fpm frankenphp
     start_app
 
     assert_json "$(http_get /site/index)" '.ini.error_reporting == (.constants.E_ALL - .constants.E_DEPRECATED)'
 }
 
 @test "applies a custom PHP_ERROR_REPORTING to web requests, and refuses a value that is not an error level" {
-    only_for_flavors apache fpm
+    only_for_flavors apache fpm frankenphp
     start_app PHP_ERROR_REPORTING='E_ERROR | E_WARNING'
 
     assert_json "$(http_get /site/index)" '.ini.error_reporting == (.constants.E_ERROR + .constants.E_WARNING)'
@@ -133,7 +133,7 @@ variant_extensions() {
 }
 
 @test "displays PHP errors with PHP_DISPLAY_ERRORS=1 until the application turns display_errors off, as Yii does" {
-    only_for_flavors apache fpm
+    only_for_flavors apache fpm frankenphp
     start_app PHP_DISPLAY_ERRORS=1
 
     assert_contains "$(http_get '/site/index?warn=shown')" "fixture warning shown"
@@ -142,7 +142,7 @@ variant_extensions() {
 }
 
 @test "applies PHP_MEMORY_LIMIT to web requests" {
-    only_for_flavors apache fpm
+    only_for_flavors apache fpm frankenphp
 
     start_app PHP_MEMORY_LIMIT=192M
 
@@ -150,32 +150,35 @@ variant_extensions() {
 }
 
 @test "blocks the shell functions of PHP_DISABLE_FUNCTIONS in web requests, not in the CLI" {
-    only_for_flavors apache fpm
+    only_for_flavors apache fpm frankenphp
 
     start_app
 
-    assert_json "$(http_get /site/index)" '.exec_available == false'
+    assert_json "$(http_get /site/index)" '.shell_functions_available == {exec: false, passthru: false,
+        shell_exec: false, system: false, proc_open: false, popen: false}'
 
     run -0 run_in_image php -r 'echo function_exists("exec") ? "available" : "disabled";'
     assert_equal available "$output"
 }
 
 @test "applies a custom PHP_DISABLE_FUNCTIONS to web requests" {
-    only_for_flavors apache fpm
+    only_for_flavors apache fpm frankenphp
 
     start_app PHP_DISABLE_FUNCTIONS=shell_exec
 
-    assert_json "$(http_get /site/index)" '.exec_available == true'
+    assert_json "$(http_get /site/index)" '.shell_functions_available == {exec: true, passthru: true, shell_exec: false,
+        system: true, proc_open: true, popen: true}'
 }
 
 @test "keeps the default PHP_DISABLE_FUNCTIONS when the variable is removed from the container environment" {
-    only_for_flavors apache fpm
+    only_for_flavors apache fpm frankenphp
 
     # `--env NAME` without a value removes an image variable when NAME is not set where docker runs
     unset PHP_DISABLE_FUNCTIONS
     start_app --env PHP_DISABLE_FUNCTIONS
 
-    assert_json "$(http_get /site/index)" '.exec_available == false'
+    assert_json "$(http_get /site/index)" '.shell_functions_available == {exec: false, passthru: false,
+        shell_exec: false, system: false, proc_open: false, popen: false}'
 }
 
 @test "starts PHP and PHP-FPM without startup warnings" {

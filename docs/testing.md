@@ -83,7 +83,8 @@ Homebrew). Run them as a non-root user: they compare the owners of the files a c
 project with that user. The image must exist locally; nothing is pushed or published, and the only image pulled is the
 web server that the tests of an `fpm` image put in front of it, `nginx/nginx-unprivileged` pinned by digest in
 `tests/run.sh`, when it is not local yet (`CONTRACT_WEB_IMAGE` selects another). The tests of a `road-runner` image
-install the Composer packages of their RoadRunner worker from Packagist once per run, so they need network access.
+install the Composer packages of their RoadRunner worker from Packagist once per run, so they need network access; those
+of a `frankenphp` image need no package.
 
 Build an image and run the whole suite against it:
 
@@ -97,10 +98,11 @@ label (an image without it is an `apache` image of a release before the flavors)
 it is reported as skipped, as for the variants:
 
 ```bash
-docker buildx bake image-fpm-8-5-dev image-cli-8-5-dev image-road-runner-8-5-dev --load
+docker buildx bake image-fpm-8-5-dev image-cli-8-5-dev image-road-runner-8-5-dev image-frankenphp-8-5-dev --load
 bash tests/run.sh ghcr.io/yii2-extensions/fpm:8.5-debian-dev
 bash tests/run.sh ghcr.io/yii2-extensions/cli:8.5-debian-dev
 bash tests/run.sh ghcr.io/yii2-extensions/road-runner:8.5-debian-dev
+bash tests/run.sh ghcr.io/yii2-extensions/frankenphp:8.5-debian-dev
 ```
 
 Run one file, or the tests whose name matches a pattern:
@@ -112,9 +114,9 @@ bash tests/run.sh ghcr.io/yii2-extensions/apache:8.5-debian-dev --filter 'HTTP/2
 
 A published image works the same way once pulled, for example `ghcr.io/yii2-extensions/apache:8.5-debian-prod`. The
 flavor, the variant and the PHP version come from the image labels; `tests/run.sh` documents the variables that override
-them. A run takes four to seven minutes per `apache` image, about four per `fpm` image, two per `cli` image and four to
-six per `road-runner` image. The test in `extending.bats` that builds a derived image downloads Debian packages and the
-PHP source, so it needs network access.
+them. A run takes four to seven minutes per `apache` image, about four per `fpm` image, two per `cli` image, four to six
+per `road-runner` image and about nine per `frankenphp` image. The test in `extending.bats` that builds a derived image
+downloads Debian packages and the PHP source, so it needs network access.
 
 The tests of an `fpm` image put a web tier in front of it: the helpers start the image on a network of their own and an
 nginx container on that network with
@@ -131,6 +133,14 @@ those packages in `vendor/` and
 [`tests/road-runner/worker.php`](https://github.com/yii2-extensions/docker-images/blob/main/tests/road-runner/worker.php)
 as its `public/index.php`, the entry script that the image's RoadRunner configuration runs. The tests then talk HTTP to
 RoadRunner on port 8080, as a user would.
+
+The tests of a `frankenphp` image talk HTTP to FrankenPHP on port 8080. Most serve the fixture as it is, in the classic
+mode; those of the worker mode copy
+[`tests/frankenphp/worker.php`](https://github.com/yii2-extensions/docker-images/blob/main/tests/frankenphp/worker.php)
+over its `public/index.php` and move the fixture's front controller to `public/fixture.php`, which the worker runs for
+each request. Both use
+[`tests/frankenphp/slow.php`](https://github.com/yii2-extensions/docker-images/blob/main/tests/frankenphp/slow.php),
+whose slow requests may last longer than the grace period of `docker stop`.
 
 The output has one line per test: `ok`, `not ok`, or `ok ... # skip` with the reason for a test that does not apply to
 the flavor or the variant or is a [known failure](#known-failures). Below a failing test bats prints the failing line,
@@ -150,7 +160,11 @@ version and variant of its bake target, and the label tests compare them with th
 pushes each image by digest, into the package of its flavor, with its SBOM and provenance attestations (a layer the
 registry already holds is not uploaded again), pulls that digest and runs the suite against it, and pushes manifest
 lists by digest only from the digests that passed; it fails when a planned or pushed manifest list holds any image or
-attestation other than those of the tested digests of its own target. It then signs those manifest lists (see
+attestation other than those of the tested digests of its own target. It reads each list back by its digest right after
+pushing it; GHCR has answered such a read with "not found" for a list that appeared seconds later, so that one read is
+made up to `BAKE_READ_ATTEMPTS` times in all (default 4: the first read and three retries), the first retry after
+`BAKE_READ_RETRY_DELAY` seconds (default 2) and each further retry after twice the previous delay, with a warning per
+retry, and a list that never appears still fails the job. It then signs those manifest lists (see
 [Verify an image](../README.md#verify-an-image)), storing the signatures in the `signatures` package, one list at a
 time, trying a failed signature again and skipping a list that an earlier run already signed, and only then moves the
 tags to them, so no tag points to an unsigned list. Before any tag moves, the tag job verifies every signature again
@@ -224,59 +238,59 @@ of `fpm` and `road-runner`.
 
 #### `startup.bats`: startup preparation
 
-| Test                                                                                                    | Guarantee                                               | Flavors                        |
-| ------------------------------------------------------------------------------------------------------- | ------------------------------------------------------- | ------------------------------ |
-| creates runtime/, web/assets/ and web/uploads/ before it runs a command                                 | [Startup sequence][], [Composer and console commands][] | `apache`                       |
-| dev and full: run composer install at startup when vendor/ is missing                                   | [Composer][], [Quick start](../README.md#quick-start)   | `apache`, `fpm`, `road-runner` |
-| prod: skips composer install at startup unless SKIP_COMPOSER_INSTALL is false                           | [Variants][], [Composer][]                              | all                            |
-| continues after a failed composer install unless FAIL_ON_COMPOSER_ERROR is true                         | [Composer][], [Upgrading from v1][]                     | all                            |
-| runs no migrations unless YII_RUN_MIGRATIONS is true                                                    | [Yii migrations][]                                      | all                            |
-| runs yii migrate as the container user when YII_RUN_MIGRATIONS is true                                  | [Yii migrations][]                                      | all                            |
-| runs yii migrate as www-data in root mode                                                               | [Yii migrations][]                                      | all                            |
-| stops when a migration fails, because FAIL_ON_MIGRATION_ERROR defaults to true                          | [Yii migrations][], [Upgrading from v1][]               | all                            |
-| waits for a DB\_\*\_HOST service and continues after the timeout unless FAIL_ON_SERVICE_TIMEOUT is true | [Service wait][]                                        | all                            |
+| Test                                                                                                    | Guarantee                                               | Flavors       |
+| ------------------------------------------------------------------------------------------------------- | ------------------------------------------------------- | ------------- |
+| creates runtime/, web/assets/ and web/uploads/ before it runs a command                                 | [Startup sequence][], [Composer and console commands][] | `apache`      |
+| dev and full: run composer install at startup when vendor/ is missing                                   | [Composer][], [Quick start](../README.md#quick-start)   | all but `cli` |
+| prod: skips composer install at startup unless SKIP_COMPOSER_INSTALL is false                           | [Variants][], [Composer][]                              | all           |
+| continues after a failed composer install unless FAIL_ON_COMPOSER_ERROR is true                         | [Composer][], [Upgrading from v1][]                     | all           |
+| runs no migrations unless YII_RUN_MIGRATIONS is true                                                    | [Yii migrations][]                                      | all           |
+| runs yii migrate as the container user when YII_RUN_MIGRATIONS is true                                  | [Yii migrations][]                                      | all           |
+| runs yii migrate as www-data in root mode                                                               | [Yii migrations][]                                      | all           |
+| stops when a migration fails, because FAIL_ON_MIGRATION_ERROR defaults to true                          | [Yii migrations][], [Upgrading from v1][]               | all           |
+| waits for a DB\_\*\_HOST service and continues after the timeout unless FAIL_ON_SERVICE_TIMEOUT is true | [Service wait][]                                        | all           |
 
 #### `application.bats`: the application directory
 
-| Test                                                                                                                 | Guarantee                                                                         | Flavors                     |
-| -------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------- | --------------------------- |
-| serves the application from APP_PUBLIC_DIR under APP_BASE_DIR, with its published assets                             | [Application directory][], [Configuration][]                                      | `apache`                    |
-| serves the application from APP_PUBLIC_DIR under APP_BASE_DIR as www-data by default                                 | [Application directory][]                                                         | `apache`                    |
-| prepares APP_BASE_DIR as the --user: runtime/, assets/ and uploads/ of APP_PUBLIC_DIR, Composer, migrations          | [Application directory][], [Startup sequence][], [Composer][], [Yii migrations][] | all                         |
-| prepares APP_BASE_DIR as www-data by default: runtime/, assets/ and uploads/ of APP_PUBLIC_DIR, Composer, migrations | [Application directory][], [Startup sequence][], [Composer][], [Yii migrations][] | all                         |
-| keeps /var/www/app and web/ when APP_BASE_DIR and APP_PUBLIC_DIR are removed from the container environment          | [Application directory][] (accepted values)                                       | `apache`                    |
-| keeps /app and public/ when APP_BASE_DIR and APP_PUBLIC_DIR are removed from the container environment               | [Application directory][] (accepted values)                                       | `fpm`, `cli`, `road-runner` |
-| serves APACHE_DOCUMENT_ROOT instead of APP_PUBLIC_DIR when it is set to another directory                            | [Application directory][] (document root), [Apache and HTTPS][]                   | `apache`                    |
-| refuses to start when APP_BASE_DIR is not an absolute path, and names the remedy                                     | [Application directory][] (accepted values)                                       | all                         |
-| refuses to start when APP_PUBLIC_DIR leads outside APP_BASE_DIR, and names the remedy                                | [Application directory][] (accepted values)                                       | all                         |
-| serves an application whose paths use dots, underscores, hyphens and a nested public directory                       | [Application directory][] (accepted values)                                       | `apache`                    |
-| refuses to start when APP_BASE_DIR or APP_PUBLIC_DIR has a character other than letters, digits, . \_ - and /        | [Application directory][] (accepted values)                                       | all                         |
+| Test                                                                                                                 | Guarantee                                                                         | Flavors          |
+| -------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------- | ---------------- |
+| serves the application from APP_PUBLIC_DIR under APP_BASE_DIR, with its published assets                             | [Application directory][], [Configuration][]                                      | `apache`         |
+| serves the application from APP_PUBLIC_DIR under APP_BASE_DIR as www-data by default                                 | [Application directory][]                                                         | `apache`         |
+| prepares APP_BASE_DIR as the --user: runtime/, assets/ and uploads/ of APP_PUBLIC_DIR, Composer, migrations          | [Application directory][], [Startup sequence][], [Composer][], [Yii migrations][] | all              |
+| prepares APP_BASE_DIR as www-data by default: runtime/, assets/ and uploads/ of APP_PUBLIC_DIR, Composer, migrations | [Application directory][], [Startup sequence][], [Composer][], [Yii migrations][] | all              |
+| keeps /var/www/app and web/ when APP_BASE_DIR and APP_PUBLIC_DIR are removed from the container environment          | [Application directory][] (accepted values)                                       | `apache`         |
+| keeps /app and public/ when APP_BASE_DIR and APP_PUBLIC_DIR are removed from the container environment               | [Application directory][] (accepted values)                                       | all but `apache` |
+| serves APACHE_DOCUMENT_ROOT instead of APP_PUBLIC_DIR when it is set to another directory                            | [Application directory][] (document root), [Apache and HTTPS][]                   | `apache`         |
+| refuses to start when APP_BASE_DIR is not an absolute path, and names the remedy                                     | [Application directory][] (accepted values)                                       | all              |
+| refuses to start when APP_PUBLIC_DIR leads outside APP_BASE_DIR, and names the remedy                                | [Application directory][] (accepted values)                                       | all              |
+| serves an application whose paths use dots, underscores, hyphens and a nested public directory                       | [Application directory][] (accepted values)                                       | `apache`         |
+| refuses to start when APP_BASE_DIR or APP_PUBLIC_DIR has a character other than letters, digits, . \_ - and /        | [Application directory][] (accepted values)                                       | all              |
 
 #### `php.bats`: PHP and the tools of each variant
 
-| Test                                                                                                        | Guarantee                                                             | Flavors         |
-| ----------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------- | --------------- |
-| runs the PHP version the image is built for                                                                 | [Tags](../README.md#tags)                                             | all             |
-| loads every PHP extension of its variant                                                                    | [Variants][]                                                          | all             |
-| prod: does not load Xdebug                                                                                  | [Variants][]                                                          | all             |
-| prod: compiles assert() calls out, so they cost nothing and never fail a request                            | [Variants][]                                                          | all             |
-| dev and full: execute assert() calls and throw AssertionError when one fails                                | [Variants][]                                                          | all             |
-| prod: serves requests without OPcache timestamp checks, with the tracing JIT and HTTPS-only session cookies | [Variants][]                                                          | `apache`, `fpm` |
-| dev and full: serve requests with OPcache revalidating every file and the JIT disabled                      | [Variants][]                                                          | `apache`, `fpm` |
-| reads and writes PNG, JPEG, WebP and GIF with Imagick, and ships without Ghostscript                        | [Extending the image][] (Ghostscript is not included)                 | all             |
-| reports the errors of PHP_ERROR_REPORTING in web requests, every level but deprecations by default          | [PHP][] (`PHP_ERROR_REPORTING`)                                       | `apache`, `fpm` |
-| applies a custom PHP_ERROR_REPORTING to web requests, and refuses a value that is not an error level        | [PHP][] (`PHP_ERROR_REPORTING`)                                       | `apache`, `fpm` |
-| displays PHP errors with PHP_DISPLAY_ERRORS=1 until the application turns display_errors off, as Yii does   | [PHP][] (`PHP_DISPLAY_ERRORS`)                                        | `apache`, `fpm` |
-| applies PHP_MEMORY_LIMIT to web requests                                                                    | [Configuration][], [PHP][]                                            | `apache`, `fpm` |
-| blocks the shell functions of PHP_DISABLE_FUNCTIONS in web requests, not in the CLI                         | [PHP][]                                                               | `apache`, `fpm` |
-| applies a custom PHP_DISABLE_FUNCTIONS to web requests                                                      | [PHP][]                                                               | `apache`, `fpm` |
-| keeps the default PHP_DISABLE_FUNCTIONS when the variable is removed from the container environment         | [PHP][]                                                               | `apache`, `fpm` |
-| starts PHP and PHP-FPM without startup warnings                                                             | Intended; derived images get the same check ([Extending the image][]) | `apache`, `fpm` |
-| includes Composer                                                                                           | [Variants][]                                                          | all             |
-| dev and full: include Node.js 24 and npm                                                                    | [Variants][]                                                          | all             |
-| prod: ships without Node.js and npm                                                                         | [Variants][], [Upgrading from v1][]                                   | all             |
-| ships without a compiler toolchain or the PHP source                                                        | [Extending the image][]                                               | all             |
-| resolves the shared libraries of every program and extension it ships, through the image's loader cache     | Intended; the build checks the same before the image is exported      | all             |
+| Test                                                                                                        | Guarantee                                                             | Flavors                       |
+| ----------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------- | ----------------------------- |
+| runs the PHP version the image is built for                                                                 | [Tags](../README.md#tags)                                             | all                           |
+| loads every PHP extension of its variant                                                                    | [Variants][]                                                          | all                           |
+| prod: does not load Xdebug                                                                                  | [Variants][]                                                          | all                           |
+| prod: compiles assert() calls out, so they cost nothing and never fail a request                            | [Variants][]                                                          | all                           |
+| dev and full: execute assert() calls and throw AssertionError when one fails                                | [Variants][]                                                          | all                           |
+| prod: serves requests without OPcache timestamp checks, with the tracing JIT and HTTPS-only session cookies | [Variants][]                                                          | `apache`, `fpm`               |
+| dev and full: serve requests with OPcache revalidating every file and the JIT disabled                      | [Variants][]                                                          | `apache`, `fpm`               |
+| reads and writes PNG, JPEG, WebP and GIF with Imagick, and ships without Ghostscript                        | [Extending the image][] (Ghostscript is not included)                 | all                           |
+| reports the errors of PHP_ERROR_REPORTING in web requests, every level but deprecations by default          | [PHP][] (`PHP_ERROR_REPORTING`)                                       | `apache`, `fpm`, `frankenphp` |
+| applies a custom PHP_ERROR_REPORTING to web requests, and refuses a value that is not an error level        | [PHP][] (`PHP_ERROR_REPORTING`)                                       | `apache`, `fpm`, `frankenphp` |
+| displays PHP errors with PHP_DISPLAY_ERRORS=1 until the application turns display_errors off, as Yii does   | [PHP][] (`PHP_DISPLAY_ERRORS`)                                        | `apache`, `fpm`, `frankenphp` |
+| applies PHP_MEMORY_LIMIT to web requests                                                                    | [Configuration][], [PHP][]                                            | `apache`, `fpm`, `frankenphp` |
+| blocks the shell functions of PHP_DISABLE_FUNCTIONS in web requests, not in the CLI                         | [PHP][]                                                               | `apache`, `fpm`, `frankenphp` |
+| applies a custom PHP_DISABLE_FUNCTIONS to web requests                                                      | [PHP][]                                                               | `apache`, `fpm`, `frankenphp` |
+| keeps the default PHP_DISABLE_FUNCTIONS when the variable is removed from the container environment         | [PHP][]                                                               | `apache`, `fpm`, `frankenphp` |
+| starts PHP and PHP-FPM without startup warnings                                                             | Intended; derived images get the same check ([Extending the image][]) | `apache`, `fpm`               |
+| includes Composer                                                                                           | [Variants][]                                                          | all                           |
+| dev and full: include Node.js 24 and npm                                                                    | [Variants][]                                                          | all                           |
+| prod: ships without Node.js and npm                                                                         | [Variants][], [Upgrading from v1][]                                   | all                           |
+| ships without a compiler toolchain or the PHP source                                                        | [Extending the image][]                                               | all                           |
+| resolves the shared libraries of every program and extension it ships, through the image's loader cache     | Intended; the build checks the same before the image is exported      | all                           |
 
 #### `responses.bats`: responses pass through as the application sends them
 
@@ -437,6 +451,58 @@ Every test of this file applies to the `road-runner` flavor only.
 | waits for a running request however long it takes with ROADRUNNER_STOP_TIMEOUT=0, until docker stop kills it  | [Stopping][] (`road-runner`)                                           |
 | runs a one-off command under tini, without the stop bound of RoadRunner, so SIGTERM ends it at once           | [Stopping][] (`road-runner`)                                           |
 
+#### `frankenphp.bats`: the `frankenphp` flavor in its classic and worker modes
+
+Every test of this file applies to the `frankenphp` flavor only.
+
+| Test                                                                                                          | Guarantee                                          |
+| ------------------------------------------------------------------------------------------------------------- | -------------------------------------------------- |
+| serves the application from /app on port 8080 in the classic mode by default, as the --user                   | [Flavors][], [FrankenPHP][]                        |
+| passes YII_ENV and YII_DEBUG of the container to PHP                                                          | [Flavors][], [FrankenPHP][]                        |
+| serves the files of public/ itself and every other path through the entry script, with path info              | [FrankenPHP][] (what the image's Caddyfile serves) |
+| refuses hidden files and every PHP file but the entry script, and serves /.well-known/                        | [FrankenPHP][] (what the image's Caddyfile serves) |
+| sends the default security headers, no Server or X-Powered-By header, and compresses what clients accept      | [FrankenPHP][] (what the image's Caddyfile serves) |
+| serves HTTP/2 without TLS to a client that asks for it with prior knowledge                                   | [FrankenPHP][] (what the image's Caddyfile serves) |
+| serves on the port FRANKENPHP_HTTP_PORT names                                                                 | [Flavors][], [FrankenPHP][]                        |
+| worker mode: boots the entry script once per worker and serves request after request with it                  | [FrankenPHP][] (worker mode)                       |
+| worker mode: starts twice as many workers as CPUs unless FRANKENPHP_WORKER_COUNT says otherwise               | [FrankenPHP][] (worker mode)                       |
+| worker mode: answers a request that arrives while the workers boot, once they have booted                     | [FrankenPHP][] (worker mode)                       |
+| worker mode: stops, and says why, when the workers cannot boot                                                | [FrankenPHP][] (worker mode)                       |
+| worker mode: refuses to start without the entry script, and names the remedy                                  | [FrankenPHP][] (worker mode)                       |
+| worker mode: restarts the workers through the admin API on the Unix socket FRANKENPHP_ADMIN_ADDRESS names     | [FrankenPHP][] (worker mode)                       |
+| worker mode: restarts a worker after FRANKENPHP_MAX_REQUESTS requests                                         | [FrankenPHP][] (worker mode)                       |
+| classic mode: a worker script answers 500, because frankenphp_handle_request() needs the worker mode          | [FrankenPHP][] (worker mode)                       |
+| reports healthy to Docker, answering HEALTHCHECK_PATH to the container itself, without PHP                    | [Health checks][], [FrankenPHP][] (health check)   |
+| reports healthy to Docker within three seconds of serving, because it probes every second while starting      | [Health checks][], [FrankenPHP][] (health check)   |
+| answers the HEALTHCHECK_PATH it is given, and passes the path to the application for other clients            | [Health checks][], [FrankenPHP][] (health check)   |
+| fails the healthcheck, and says why, when FrankenPHP does not run                                             | [Health checks][], [FrankenPHP][] (health check)   |
+| runs FrankenPHP as www-data by default, and as any --user UID:GID                                             | [Users and privileges][]                           |
+| starts as root with --user root and runs FrankenPHP as www-data                                               | [Users and privileges][]                           |
+| serves read-only as any user, logging no error, without capabilities and with no-new-privileges when not root | [Users and privileges][]                           |
+| keeps the FrankenPHP binary free of file capabilities                                                         | [Users and privileges][]                           |
+| uses the image's Caddyfile without one of the application, and says so                                        | [FrankenPHP][] (Caddyfile)                         |
+| uses the application's Caddyfile, which reads the image's variables, and logs which file it uses              | [FrankenPHP][] (Caddyfile)                         |
+| uses an application's Caddyfile as it is: a hardcoded port stays, and the healthcheck says why it fails       | [Health checks][], [FrankenPHP][] (health check)   |
+| uses the Caddyfile FRANKENPHP_CADDYFILE names, and refuses to start when it names no file                     | [FrankenPHP][] (Caddyfile)                         |
+| ignores the variables of the upstream image that its Caddyfile does not read, and says what to set instead    | [FrankenPHP][] (Caddyfile)                         |
+| keeps the defaults of its variables when they are removed from the container environment                      | [FrankenPHP][] (Caddyfile)                         |
+| restores the defaults of the image environment, the values its Caddyfile and PHP settings read                | [FrankenPHP][] (Caddyfile)                         |
+| refuses an invalid port, mode, worker count, restart count, admin address, stop bound or HEALTHCHECK_PATH     | [Health checks][], [FrankenPHP][] (health check)   |
+| keeps Caddy's admin API off by default and serves it on a loopback address FRANKENPHP_ADMIN_ADDRESS names     | [FrankenPHP][] (admin API)                         |
+| runs the startup hooks of /etc/entrypoint.d without arguments before FrankenPHP starts                        | [Startup hooks][]                                  |
+| names its FrankenPHP version and upstream image in labels, the version of the frankenphp it ships             | [FrankenPHP][] (Caddyfile)                         |
+| runs a thread-safe PHP, and starts with no warning but the one that says the admin API is off                 | [FrankenPHP][] (admin API)                         |
+| writes the PHP errors of requests to the log as JSON lines, not into the answer                               | [FrankenPHP][] (logs)                              |
+| applies the PHP settings of the requests to FrankenPHP only, and keeps the variant's on the command line      | [FrankenPHP][] (PHP settings)                      |
+| runs an Imagick operation in a request, with one ImageMagick thread                                           | [FrankenPHP][] (PHP settings)                      |
+| runs FrankenPHP under tini, declares SIGTERM as its stop signal and probes its health every second at start   | [Stopping][] (`frankenphp`)                        |
+| stops cleanly within the 10-second grace period of docker stop                                                | [Stopping][] (`frankenphp`)                        |
+| lets a request in flight finish before it stops, in each privilege mode and in both modes                     | [Stopping][] (`frankenphp`)                        |
+| lets a request that ends just before FRANKENPHP_STOP_TIMEOUT finish, and exits with 0                         | [Stopping][] (`frankenphp`)                        |
+| cuts a request that outlasts FRANKENPHP_STOP_TIMEOUT, says so and exits with 143, in each privilege mode      | [Stopping][] (`frankenphp`)                        |
+| waits for a running request however long it takes with FRANKENPHP_STOP_TIMEOUT=0, until docker stop kills it  | [Stopping][] (`frankenphp`)                        |
+| runs a one-off command under tini, without the stop bound of FrankenPHP, so SIGTERM ends it at once           | [Stopping][] (`frankenphp`)                        |
+
 ### Known failures
 
 None at the moment. A test that shows the image does not meet a documented behavior is marked with `known_failure` and
@@ -456,7 +522,8 @@ listed here with what was observed, until the image is fixed.
   the image's own `www-data`, and the test cleanup hands what it created back.
 - For an `fpm` image, `start_app` and `start_container` also start the nginx web tier on a network of the test and set
   `HTTP_URL` to it, so the request helpers work the same for both web flavors. For a `road-runner` image they publish
-  port 8080 (or the port of `ROADRUNNER_HTTP_ADDRESS`) only; the application needs the worker of `road-runner.bats`.
+  port 8080 (or the port of `ROADRUNNER_HTTP_ADDRESS`) only; the application needs the worker of `road-runner.bats`. For
+  a `frankenphp` image they publish port 8080 (or `FRANKENPHP_HTTP_PORT`) only, and the fixture serves as it is.
 - `start_slow_request` sends a slow request and returns once PHP runs it (the fixture's marker, not a fixed wait);
   `finish_slow_request` collects its answer, and `stop_during_slow_request` stops the container in between.
 - Use `only_for_variants prod` (or `dev full`) for a behavior of some variants only, and `only_for_flavors apache` (or
@@ -474,7 +541,7 @@ shaped like a Yii one, without dependencies, so Composer runs offline:
   JSON describing the request, the user that ran it, `YII_ENV`, `YII_DEBUG` and the effective PHP settings; it runs
   `slow.php` for `/slow`, for a web server that executes the entry script only, raises a PHP warning with `?warn=NAME`,
   and turns `display_errors` off first with `?display_errors=0`, as Yii's error handler does. The tests of the `fpm`,
-  `cli` and `road-runner` flavors rename `web/` to `public/`.
+  `cli`, `road-runner` and `frankenphp` flavors rename `web/` to `public/`.
 - `web/responses.php`: answers with an application error, cookies or its own Content-Security-Policy on request, for the
   checks that Apache passes them through.
 - `web/slow.php`: answers after `?seconds=` (three by default) of sleeping, or of computing with `?busy=1`, which a
@@ -485,6 +552,11 @@ shaped like a Yii one, without dependencies, so Composer runs offline:
 - `road-runner/worker.php` and `road-runner/composer.json`, next to the fixture: the RoadRunner worker that replaces
   `public/index.php` in the `road-runner` tests, answering like the front controller (`/slow`, `?warn=NAME`, a warning
   before the worker loop with `FIXTURE_BOOT_WARNING=1`, a failing boot with `FIXTURE_WORKER_FAILS=1`), and its packages.
+- `frankenphp/worker.php` and `frankenphp/slow.php`, next to the fixture: the FrankenPHP worker that replaces
+  `public/index.php` in the worker-mode tests of `frankenphp.bats` and runs the fixture's front controller for each
+  request, adding a header with the worker's boot id and the requests it has served (a failing boot with
+  `FIXTURE_WORKER_FAILS=1`, a slow one with `FIXTURE_WORKER_BOOT_SECONDS`), and a copy of `slow.php` that accepts up to
+  30 seconds, longer than the grace period of `docker stop`.
 - `yii`: a stand-in for the Yii console script that prints the command it received and the user that ran it, and fails
   when `FIXTURE_MIGRATION_FAILS=1`.
 
@@ -599,6 +671,7 @@ installation and activation checks.
 [Configuration]: ../README.md#configuration
 [Console commands and queue workers]: ../README.md#console-commands-and-queue-workers
 [Flavors]: ../README.md#flavors
+[FrankenPHP]: configuration.md#frankenphp
 [Extending the image]: ../README.md#extending-the-image
 [Health checks]: ../README.md#health-checks
 [Health endpoints]: configuration.md#health-endpoints

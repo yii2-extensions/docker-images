@@ -16,16 +16,16 @@
 </p>
 
 <p align="center">
-    <em>Debian Trixie images for Yii2 applications: Apache 2.4 with PHP-FPM and HTTP/2, PHP-FPM alone, the PHP command line, and RoadRunner</em>
+    <em>Debian Trixie images for Yii2 applications: Apache 2.4 with PHP-FPM and HTTP/2, PHP-FPM alone, the PHP command line, RoadRunner, and FrankenPHP</em>
 </p>
 <!-- markdownlint-enable MD041 -->
 
 These are container images, not Composer extensions. Use them to run an existing Yii application; they do not create an
 application or install the Yii framework by themselves.
 
-The images come in four flavors that share the same PHP build, extensions, variants, user model and entrypoint: each
-prepares the application at startup (directories, Composer, migrations, the startup hooks of a derived image) through an
-entrypoint configured with environment variables.
+The images come in five flavors that share the same extensions, variants, user model and entrypoint: each prepares the
+application at startup (directories, Composer, migrations, the startup hooks of a derived image) through an entrypoint
+configured with environment variables.
 
 - **`apache`** runs Apache (event MPM, HTTP/2, HTTPS) in front of PHP-FPM under `supervisord` and serves the application
   from `/var/www/app/web` (or the directories set by `APP_BASE_DIR` and `APP_PUBLIC_DIR`).
@@ -36,6 +36,9 @@ entrypoint configured with environment variables.
 - **`road-runner`** runs [RoadRunner](https://roadrunner.dev/), which answers HTTP on port 8080 itself, serving the
   files of `public/` and passing every other request to long-running PHP [worker processes](#roadrunner) of the
   application in `/app`.
+- **`frankenphp`** runs [FrankenPHP](https://frankenphp.dev/), a PHP application server built on Caddy, which answers
+  HTTP on port 8080 itself, serving the files of `public/` and running the entry script of the application in `/app` for
+  every request (classic mode) or in long-running [workers](#frankenphp) (worker mode).
 
 ## Flavors
 
@@ -45,19 +48,23 @@ entrypoint configured with environment variables.
 | `fpm`         | `ghcr.io/yii2-extensions/fpm`         | PHP-FPM                           | `/app/public`      | FastCGI 9000       | `SIGQUIT`   | FastCGI ping to PHP-FPM  |
 | `cli`         | `ghcr.io/yii2-extensions/cli`         | the command, under `tini`         | `/app`             | none               | `SIGTERM`   | none                     |
 | `road-runner` | `ghcr.io/yii2-extensions/road-runner` | RoadRunner, under `tini`          | `/app/public`      | HTTP 8080          | `SIGTERM`   | RoadRunner status plugin |
+| `frankenphp`  | `ghcr.io/yii2-extensions/frankenphp`  | FrankenPHP, under `tini`          | `/app/public`      | HTTP 8080          | `SIGTERM`   | HTTP request to Caddy    |
 
-The `fpm`, `cli` and `road-runner` flavors use `/app`, `public/` and unprivileged ports. The `apache` flavor keeps
-`/var/www/app`, `web/` and ports 80 and 443 until a major release; `APP_BASE_DIR`, `APP_PUBLIC_DIR`, `APACHE_HTTP_PORT`
-and `APACHE_HTTPS_PORT` move them. The `fpm` and `cli` images of one release share their root filesystem layer, so a
-host that runs both pulls and stores it once; the `cli` image therefore also contains the PHP-FPM binary, which it never
-starts. The `road-runner` image has a root filesystem layer of its own, the same PHP build plus the `sockets` extension
-that the Composer packages of a RoadRunner worker require, and the `rr` binary in a second layer.
+The `fpm`, `cli`, `road-runner` and `frankenphp` flavors use `/app`, `public/` and unprivileged ports. The `apache`
+flavor keeps `/var/www/app`, `web/` and ports 80 and 443 until a major release; `APP_BASE_DIR`, `APP_PUBLIC_DIR`,
+`APACHE_HTTP_PORT` and `APACHE_HTTPS_PORT` move them. The `fpm` and `cli` images of one release share their root
+filesystem layer, so a host that runs both pulls and stores it once; the `cli` image therefore also contains the PHP-FPM
+binary, which it never starts. The `road-runner` image has a root filesystem layer of its own, the same PHP build plus
+the `sockets` extension that the Composer packages of a RoadRunner worker require, and the `rr` binary in a second
+layer. The `frankenphp` image is built on the upstream
+[`dunglas/frankenphp`](https://hub.docker.com/r/dunglas/frankenphp) image, whose FrankenPHP binary is linked against a
+thread-safe (ZTS) PHP of the same version: its root filesystem layer holds that PHP, the same extensions and the binary.
 
 ## Tags
 
 Images are published for `linux/amd64` and `linux/arm64` to one package per flavor, `ghcr.io/yii2-extensions/apache`,
-`ghcr.io/yii2-extensions/fpm`, `ghcr.io/yii2-extensions/cli` and `ghcr.io/yii2-extensions/road-runner`, with the same
-tags in each.
+`ghcr.io/yii2-extensions/fpm`, `ghcr.io/yii2-extensions/cli`, `ghcr.io/yii2-extensions/road-runner` and
+`ghcr.io/yii2-extensions/frankenphp`, with the same tags in each.
 
 | Tag                                 | Example                  | Lifecycle                                                                                   |
 | ----------------------------------- | ------------------------ | ------------------------------------------------------------------------------------------- |
@@ -66,10 +73,11 @@ tags in each.
 | `latest`                            | `latest`                 | Rolling: the `prod` variant of PHP 8.5.                                                     |
 
 The `fpm` and `cli` packages start with v2.6.0; their frozen tags exist from that release on. PHP 8.6 tags exist from
-v2.7.0. The `road-runner` package starts with v2.8.0.
+v2.7.0. The `road-runner` package starts with v2.8.0, the `frankenphp` package with v2.10.0.
 
 - PHP versions: `8.3`, `8.4`, `8.5`, `8.6`. The PHP 8.6 images are thread-safe (ZTS), as upstream builds every PHP 8.6
-  image, and have fewer extensions (see [Variants](#variants)); PHP 8.3 to 8.5 are not thread-safe (NTS).
+  image, and have fewer extensions (see [Variants](#variants)); PHP 8.3 to 8.5 are not thread-safe (NTS), except in the
+  `frankenphp` flavor, which is thread-safe in every version.
 - Variants: `prod`, `dev`, `full`.
 
 Rolling tags move when the release workflow rebuilds them; an existing container does not update itself. Pull the
@@ -130,19 +138,21 @@ The images carry these labels, readable with `docker image inspect --format '{{j
 | `org.opencontainers.image.source`, `licenses`, `vendor`, `authors` | This repository, `BSD-3-Clause`, `yii2-extensions`.                                       |
 | `org.opencontainers.image.version`                                 | Release the image was built from (`X.Y.Z`), also on weekly rebuilds; `dev` otherwise.     |
 | `org.opencontainers.image.created`, `revision`                     | Build time and source commit, on every image built by CI.                                 |
-| `org.opencontainers.image.base.name`                               | Official PHP image the build starts from, such as `php:8.5-fpm-trixie`.                   |
-| `io.github.yii2-extensions.flavor`                                 | `apache`, `fpm`, `cli` or `road-runner`.                                                  |
+| `org.opencontainers.image.base.name`                               | Upstream image the build starts from, such as `php:8.5-fpm-trixie`.                       |
+| `io.github.yii2-extensions.flavor`                                 | `apache`, `fpm`, `cli`, `road-runner` or `frankenphp`.                                    |
 | `io.github.yii2-extensions.php.version`, `build.type`              | PHP version (`8.5`) and variant (`prod`, `dev`, `full`).                                  |
 | `io.github.yii2-extensions.debian.version`                         | `trixie`.                                                                                 |
 | `io.github.yii2-extensions.apache.version`                         | `2.4`, in the `apache` flavor only.                                                       |
 | `io.github.yii2-extensions.roadrunner.version`                     | RoadRunner release of the `rr` binary, such as `3.4.0`, in the `road-runner` flavor only. |
+| `io.github.yii2-extensions.frankenphp.version`                     | FrankenPHP release, such as `1.14.1`, in the `frankenphp` flavor only.                    |
 
 In the `apache` flavor, the labels `php.version`, `build.type`, `apache.version`, `debian.version` and `maintainer`,
 without a namespace, keep their values for compatibility; a future major release may remove them, so read the
-`io.github.yii2-extensions.*` keys instead. The `fpm`, `cli` and `road-runner` flavors carry the namespaced keys only.
-Images of v2.5.0 and earlier lack the `io.github.yii2-extensions.*` keys, and their rolling tags lack `version`; images
-built before the flavors lack `io.github.yii2-extensions.flavor` and are all `apache` images. The digest of the base
-image is recorded in the provenance attestation rather than in a label. The image's own creation time
+`io.github.yii2-extensions.*` keys instead. The other flavors carry the namespaced keys only; the `base.name` of the
+`frankenphp` flavor is the upstream FrankenPHP image, such as `dunglas/frankenphp:1.14.1-php8.5-trixie`. Images of
+v2.5.0 and earlier lack the `io.github.yii2-extensions.*` keys, and their rolling tags lack `version`; images built
+before the flavors lack `io.github.yii2-extensions.flavor` and are all `apache` images. The digest of the base image is
+recorded in the provenance attestation rather than in a label. The image's own creation time
 (`docker image inspect --format '{{.Created}}'`) is a fixed date (see [Tags](#tags)); the `created` label is the time of
 the build.
 
@@ -317,6 +327,44 @@ read. See [RoadRunner](docs/configuration.md#roadrunner) for the variables and a
 standard output is its protocol with RoadRunner, so the image displays PHP errors on standard error, where RoadRunner
 logs them. The workers keep the application in memory: restart the container to load code changes.
 
+### FrankenPHP
+
+The `frankenphp` flavor runs [FrankenPHP](https://frankenphp.dev/) in `/app`: it answers HTTP on port 8080, serves the
+files of `public/` itself and runs the entry script `public/index.php` inside its own threads. In the default classic
+mode every request runs the entry script from the start, so any application works as it is; with
+`FRANKENPHP_MODE=worker` the entry script boots once per worker and serves request after request, which needs a worker
+script that calls `frankenphp_handle_request()` (see [FrankenPHP](docs/configuration.md#frankenphp)). With Docker
+Compose, from an application whose entry script is `public/index.php`:
+
+```yaml
+services:
+  app:
+    image: ghcr.io/yii2-extensions/frankenphp:8.5-debian-dev
+    user: "${APP_UID:?Set APP_UID}:${APP_GID:?Set APP_GID}"
+    ports:
+      - "127.0.0.1:8080:8080"
+    volumes:
+      - .:/app
+    environment:
+      YII_ENV: dev
+      YII_DEBUG: "1"
+```
+
+```bash
+APP_UID="$(id -u)" APP_GID="$(id -g)" docker compose up -d --wait
+curl --fail http://127.0.0.1:8080/
+```
+
+FrankenPHP reads the application's `Caddyfile` as it is, or the image's `/etc/frankenphp/Caddyfile` when the application
+has none. The image and the Caddyfile agree through environment variables that the file reads, such as
+`http://:{$FRANKENPHP_HTTP_PORT}`: the image's file reads all of them, and an application's own file should too,
+otherwise the server listens where the file says and the health check, which asks for `HEALTHCHECK_PATH` on
+`FRANKENPHP_HTTP_PORT`, fails. The entrypoint logs which file is used and which of those variables it does not read. The
+image's file serves the files of `public/`, refuses hidden files and every PHP file but the entry script, and sends a
+few security headers; see [FrankenPHP](docs/configuration.md#frankenphp) for the variables, the rules and a complete
+`Caddyfile`. The upstream image's variables, such as `SERVER_NAME`, are not read by the image's file; the entrypoint
+warns when one is set.
+
 ### Console commands and queue workers
 
 The `cli` flavor runs the command you give it in `/app`, as the container user, and exits with its status:
@@ -363,6 +411,9 @@ Every flavor has the three variants, with the same extensions, tools and PHP set
 - `full`: `dev` plus the Oracle and SQL Server drivers, JIT disabled and assertions executed as in `dev` (Xdebug is
   loaded); intended for test suites that cover every database driver.
 
+The `frankenphp` flavor serves its requests without the JIT in every variant, and with Xdebug a worker of its worker
+mode is debugged at its boot only; see [FrankenPHP](docs/configuration.md#frankenphp).
+
 The PHP 8.6 images add mbstring, which PHP 8.6 no longer bundles, and leave out the extensions whose latest release does
 not build on PHP 8.6 yet: apcu, imagick and redis (`prod`), memcached, xdebug and yaml (`dev`), pdo_oci, pdo_sqlsrv and
 sqlsrv (`full`). Their 8.6 `dev` and `full` images therefore have no Xdebug. Each one returns when its release supports
@@ -381,8 +432,9 @@ Compressed size of the PHP 8.5 images:
 The most common settings are listed below. See the [configuration reference](docs/configuration.md) for every variable,
 its default, the flavors it applies to and the startup sequence. The `APACHE_*`, `SSL_*` and health endpoint rows
 configure Apache, in the `apache` flavor only. The `fpm` flavor reads the `PHP_*` variables too, and `ENABLE_FPM_STATUS`
-with another meaning (below); the `cli` and `road-runner` flavors read neither (the command line reads the variant's
-`php.ini` settings). The `ROADRUNNER_*` rows apply to the `road-runner` flavor only.
+with another meaning (below), and the `frankenphp` flavor most `PHP_*` variables; the `cli` and `road-runner` flavors
+read neither (the command line reads the variant's `php.ini` settings). The `ROADRUNNER_*` rows apply to the
+`road-runner` flavor only, the `FRANKENPHP_*` rows to the `frankenphp` flavor only.
 
 | Variable                    | Default                                          | Description                                                                                                             |
 | --------------------------- | ------------------------------------------------ | ----------------------------------------------------------------------------------------------------------------------- |
@@ -405,7 +457,13 @@ with another meaning (below); the `cli` and `road-runner` flavors read neither (
 | `ROADRUNNER_HTTP_ADDRESS`   | `0.0.0.0:8080`                                   | Address of RoadRunner's HTTP server, which the configuration file reads.                                                |
 | `ROADRUNNER_STATUS_ADDRESS` | `127.0.0.1:2114`                                 | Address of RoadRunner's status plugin, which the configuration file reads and the health check asks.                    |
 | `ROADRUNNER_CONFIG`         | unset                                            | RoadRunner configuration file instead of `.rr.yaml` in `APP_BASE_DIR`, absolute or relative to it.                      |
+| `FRANKENPHP_MODE`           | `classic`                                        | `worker` boots the entry script once per worker; `classic` runs it for every request.                                   |
+| `FRANKENPHP_HTTP_PORT`      | `8080`                                           | Port of FrankenPHP's HTTP server, which the Caddyfile reads.                                                            |
+| `FRANKENPHP_CADDYFILE`      | unset                                            | Caddyfile instead of `Caddyfile` in `APP_BASE_DIR`, absolute or relative to it.                                         |
 | `HEALTHCHECK_PATH`          | `/health`, `/health?plugin=http` (`road-runner`) | `apache`: path of the public health endpoint. `road-runner`: what the health check asks RoadRunner's status plugin for. |
+
+In the `frankenphp` flavor, `HEALTHCHECK_PATH` (default `/.healthz`) is the path that its Caddyfile answers itself to
+the loopback address and that the health check asks for.
 
 In the `apache` flavor, `APP_BASE_DIR` and `APP_PUBLIC_DIR` default to the paths of earlier releases, so a container
 that sets neither behaves as before. To mount the application at `/app` with its `public/` directory, the defaults of
@@ -438,8 +496,8 @@ docker run -d -p 80:80 -p 443:443 \
 ## Users and privileges
 
 The whole stack runs as the container user: the entrypoint, then `supervisord`, Apache and PHP-FPM (`apache`), PHP-FPM
-(`fpm`), RoadRunner and its workers (`road-runner`) or the command (`cli`). The default and arbitrary-UID modes run
-without root; root mode is an explicit choice:
+(`fpm`), RoadRunner and its workers (`road-runner`), FrankenPHP (`frankenphp`) or the command (`cli`). The default and
+arbitrary-UID modes run without root; root mode is an explicit choice:
 
 - **`www-data`** (default, the image declares `USER www-data`).
 - **Any UID**, with `--user <uid>:<gid>` or Compose `user:`. The UID needs no account in the image, so files created in
@@ -447,8 +505,8 @@ without root; root mode is an explicit choice:
   application directory is not writable it says so and names the remedy.
 - **Root**, as an explicit opt-in with `--user root`: the entrypoint initializes as root (directories, `FIX_PERMS`
   before a Composer install), then Apache and PHP-FPM drop their workers to `www-data`, as in v1, and RoadRunner starts
-  as `www-data` with its workers; a `cli` command runs as root. Nothing root sources, executes or loads may be written
-  by `www-data`, and the generated private key is readable by root only.
+  as `www-data` with its workers, as does FrankenPHP; a `cli` command runs as root. Nothing root sources, executes or
+  loads may be written by `www-data`, and the generated private key is readable by root only.
 
 Runtime state (pid files, sockets, the Apache runtime environment, generated certificates, PHP sessions and temporary
 files) lives under `/run/yii2` and is created at every start for the running user. In the two non-root modes no process
@@ -458,7 +516,9 @@ Ports 80 and 443 of the `apache` flavor work as a non-root user under `docker ru
 processes to bind every port. Kubernetes, `--network host` and other runtimes that keep ports below 1024 privileged need
 `APACHE_HTTP_PORT` and `APACHE_HTTPS_PORT` (for example `8080` and `8443`); the entrypoint stops with that remedy when
 the configured port cannot be bound. The container side of the port mappings changes with them: `-p 8080:80` becomes
-`-p 8080:8080`. Port 9000 of the `fpm` flavor and port 8080 of the `road-runner` flavor are unprivileged. See the
+`-p 8080:8080`. Port 9000 of the `fpm` flavor and port 8080 of the `road-runner` and `frankenphp` flavors are
+unprivileged; the `frankenphp` image also runs with `--cap-drop ALL` and `--security-opt no-new-privileges`, because it
+removes the file capability that the upstream FrankenPHP binary carries. See the
 [configuration reference](docs/configuration.md#users-and-privileges) for the read-only root filesystem flags.
 
 ## Health checks
@@ -477,13 +537,17 @@ the configured port cannot be bound. The container side of the port mappings cha
   that address) or the status of the answer (503 while no worker is ready, for example while every worker fails at
   boot). A layer that wants a stricter probe sets `HEALTHCHECK_PATH=/ready?plugin=http`, which also fails while every
   worker is busy.
+- `frankenphp`: the `healthcheck` command asks FrankenPHP on `FRANKENPHP_HTTP_PORT` for `HEALTHCHECK_PATH`, by default
+  `/.healthz`, which the Caddyfile answers itself, without PHP, to the loopback address only, and says why when it
+  fails: no answer (FrankenPHP not running, or a Caddyfile that listens elsewhere) or the status of the answer (a
+  Caddyfile that does not answer the path). Workers that cannot boot end the container.
 - While the container starts, the `HEALTHCHECK` probes every second (`--start-interval=1s`, Docker Engine 25 or newer),
   so Docker reports it healthy about a second after it answers; then every 30 seconds.
 
 ## Stopping
 
 `docker stop` stops every flavor within Docker's and Compose's default 10-second grace period, in every user mode; the
-`apache`, `fpm` and `road-runner` flavors let the requests in flight finish and exit with status 0:
+`apache`, `fpm`, `road-runner` and `frankenphp` flavors let the requests in flight finish and exit with status 0:
 
 - `apache`: `supervisord` stops Apache gracefully, giving those requests up to `APACHE_GRACEFUL_SHUTDOWN_TIMEOUT`
   seconds (default `4`), then PHP-FPM.
@@ -495,6 +559,9 @@ the configured port cannot be bound. The container side of the port mappings cha
   and stops its workers. A request that outlasts `ROADRUNNER_GRACE_PERIOD` (default `5`) still gets its answer, then
   RoadRunner exits with status 1; one still running after `ROADRUNNER_STOP_TIMEOUT` seconds (default: the grace period
   plus `2`) is cut, and the container exits with status 143.
+- `frankenphp`: `tini` passes `SIGTERM` on to FrankenPHP, which stops accepting requests and lets those in flight
+  finish, in both modes; one still running after `FRANKENPHP_STOP_TIMEOUT` seconds (default `7`) is cut, and the
+  container exits with status 143.
 
 See [Stopping](docs/configuration.md#stopping) for the sequences and for longer grace periods.
 
@@ -538,10 +605,10 @@ COPY --chmod=0755 docker/entrypoint.d/ /etc/entrypoint.d/
 ```
 
 The entrypoint runs every `*.sh` file there in version order of the names (`9-a.sh` before `10-b.sh`), after its own
-steps and before the stack (`supervisord`, PHP-FPM, RoadRunner) or the command starts, as the container user, with the
-command as arguments; a hook that fails stops the container. Symbolic links are followed, and the file a hook resolves
-to is what runs. In root mode it runs a hook only when that file, the hook directory and every directory above them
-belong to root and only root can write them. See [startup hooks](docs/configuration.md#startup-hooks).
+steps and before the stack (`supervisord`, PHP-FPM, RoadRunner, FrankenPHP) or the command starts, as the container
+user, with the command as arguments; a hook that fails stops the container. Symbolic links are followed, and the file a
+hook resolves to is what runs. In root mode it runs a hook only when that file, the hook directory and every directory
+above them belong to root and only root can write them. See [startup hooks](docs/configuration.md#startup-hooks).
 
 ## Upgrading from v1
 
@@ -609,12 +676,13 @@ without ever using it.
 See [testing](docs/testing.md) for isolated runtime validation and the distinction between the fixture and a real
 application test. No build command below publishes images; never use the `digest-*` targets for local validation.
 
-`docker-bake.hcl` is the single source of truth for flavors, PHP versions, the RoadRunner release, variants and tags.
-Adding a PHP version is one entry in its `PHP` variable; an entry whose `base` differs from `version` (a release
-candidate, such as `<version>-rc`) is experimental, excluded from the default group, built only by naming its targets
-and never published. `latest` follows the `LATEST_PHP` variable, not the newest version. Targets are named
+`docker-bake.hcl` is the single source of truth for flavors, PHP versions, the RoadRunner and FrankenPHP releases,
+variants and tags. Adding a PHP version is one entry in its `PHP` variable; an entry whose `base` differs from `version`
+(a release candidate, such as `<version>-rc`) is experimental, excluded from the default group, built only by naming its
+targets and never published. `latest` follows the `LATEST_PHP` variable, not the newest version. Targets are named
 `image-<flavor>-<php>-<variant>`; the `apache` images also keep their earlier names, such as `image-8-5-dev`. One
-Dockerfile, `src/Dockerfile`, builds every flavor from the same PHP and extension stages.
+Dockerfile, `src/Dockerfile`, builds every flavor from the same PHP and extension stages, apart from `frankenphp`, whose
+extension stages start from the upstream FrankenPHP image.
 
 ```bash
 # Build every stable image (every flavor, PHP 8.3 to 8.6, all variants)

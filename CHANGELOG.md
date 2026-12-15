@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## v2.10.0 Under development
 
+- feat: add the `frankenphp` image flavor: FrankenPHP `1.14.1` in classic or worker mode, configured by variables its `Caddyfile` reads.
+
 ## v2.9.0 December 14, 2026
 
 - feat: bound the stop of the `road-runner` flavor at `ROADRUNNER_STOP_TIMEOUT`, cutting requests still running and exiting with `143`.

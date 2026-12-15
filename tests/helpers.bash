@@ -7,7 +7,7 @@
 #
 # Set by tests/run.sh:
 #   IMAGE               image under test: a local tag, or a reference by digest (name@sha256:...)
-#   IMAGE_FLAVOR        apache, fpm, cli or road-runner
+#   IMAGE_FLAVOR        apache, fpm, cli, road-runner or frankenphp
 #   IMAGE_VARIANT       prod, dev or full
 #   IMAGE_PHP_VERSION   PHP version the image is built for, such as 8.5
 #   CONTRACT_RUN_ID     unique id of the run, part of the name of every container and image the tests create
@@ -22,6 +22,7 @@
 # tests/fpm/nginx.conf on a network of the test, serving the mounted application's public directory and passing the
 # entry script to PHP-FPM. HTTP_URL then points to nginx; HTTPS_URL stays empty. A road-runner image serves HTTP on its
 # port 8080 only, so HTTPS_URL stays empty too; its tests (road-runner.bats) give the application a RoadRunner worker.
+# A frankenphp image serves HTTP on its port 8080 only as well, the fixture as it is in its classic mode.
 #
 # Containers are named image-contract-<run id>-<test number>-<n> and removed after each test, together with the
 # networks and derived images the test created (see teardown). Nothing else on the Docker host is touched.
@@ -104,7 +105,8 @@ start_app() {
 # Starts the image as it is, with its own user and nothing mounted, and HTTP and HTTPS published on loopback. Waits
 # until the container is ready and sets APP (its name), HTTP_URL and HTTPS_URL. The published container ports follow
 # APACHE_HTTP_PORT and APACHE_HTTPS_PORT when they are among the arguments; a road-runner image publishes HTTP only,
-# port 8080 or the port of ROADRUNNER_HTTP_ADDRESS. An fpm image gets its web tier (start_web_tier) unless
+# port 8080 or the port of ROADRUNNER_HTTP_ADDRESS, and so does a frankenphp image, port 8080 or FRANKENPHP_HTTP_PORT.
+# An fpm image gets its web tier (start_web_tier) unless
 # START_WEB_TIER=false; WEB_APP_MOUNT, set by start_app as host directory:container directory, is the application it
 # serves.
 start_container() {
@@ -121,7 +123,7 @@ start_container() {
         fi
         return
     fi
-    if [[ "$IMAGE_FLAVOR" == road-runner ]]; then
+    if [[ "$IMAGE_FLAVOR" == road-runner || "$IMAGE_FLAVOR" == frankenphp ]]; then
         docker run --detach --pull never --name "$APP" --label "image-contract.run=${CONTRACT_RUN_ID}" \
             --env COMPOSER_DISABLE_NETWORK=1 --publish "127.0.0.1::${CONTAINER_HTTP_PORT}" \
             "${DOCKER_OPTIONS[@]}" "$IMAGE" >/dev/null
@@ -296,18 +298,20 @@ milliseconds_until_docker_healthy() {
 # Sends a request to APP for the fixture's web/slow.php in the background: it takes the given seconds, sleeping, or with
 # `busy` computing, which a signal cannot cut short. Waits until PHP runs it (the marker file the fixture creates, up to
 # 10 seconds) and fails when it does not start in time or has already ended. finish_slow_request collects the answer.
+# The client waits up to 30 seconds, longer than the request and than a stop may take, so a request that ends without
+# an answer was cut by the server, not by the client's own deadline.
 start_slow_request() {
     local marker="slow-${CONTRACT_RUN_ID}-${BATS_SUITE_TEST_NUMBER}-${RANDOM}" query="seconds=$1" path=/slow.php
     local deadline=$((SECONDS + 10))
     if [[ "${2:-}" == busy ]]; then
         query+="&busy=1"
     fi
-    # The web tier of an fpm image executes the entry script only, which runs slow.php for /slow; the RoadRunner worker
-    # of a road-runner image answers /slow itself
-    if [[ "$IMAGE_FLAVOR" == fpm || "$IMAGE_FLAVOR" == road-runner ]]; then
+    # The web tier of an fpm image and the Caddyfile of a frankenphp image execute the entry script only, which runs
+    # slow.php for /slow; the RoadRunner worker of a road-runner image answers /slow itself
+    if [[ "$IMAGE_FLAVOR" =~ ^(fpm|road-runner|frankenphp)$ ]]; then
         path=/slow
     fi
-    http_get "${path}?${query}&marker=${marker}" >"${BATS_TEST_TMPDIR}/request-body" 2>/dev/null &
+    http_get "${path}?${query}&marker=${marker}" --max-time 30 >"${BATS_TEST_TMPDIR}/request-body" 2>/dev/null &
     SLOW_REQUEST=$!
     until docker exec "$APP" test -e "/tmp/${marker}.started" 2>/dev/null; do
         if ((SECONDS >= deadline)); then
@@ -324,10 +328,12 @@ start_slow_request() {
 
 # Usage: finish_slow_request
 # Waits for the request of start_slow_request and sets REQUEST_BODY to the whole answer it received, empty when the
-# connection closed without one.
+# connection closed without one, and REQUEST_STATUS to the exit status of curl (52 when the server closed the
+# connection without an answer, 56 when it was reset, 28 when the client's own deadline ended it).
 # shellcheck disable=SC2034 # the tests read the variables it sets
 finish_slow_request() {
-    wait "$SLOW_REQUEST" || true
+    REQUEST_STATUS=0
+    wait "$SLOW_REQUEST" || REQUEST_STATUS=$?
     REQUEST_BODY="$(<"${BATS_TEST_TMPDIR}/request-body")"
 }
 
@@ -586,7 +592,7 @@ docker_options() {
     DOCKER_OPTIONS=()
     CONTAINER_HTTP_PORT=80
     CONTAINER_HTTPS_PORT=443
-    if [[ "$IMAGE_FLAVOR" == road-runner ]]; then
+    if [[ "$IMAGE_FLAVOR" == road-runner || "$IMAGE_FLAVOR" == frankenphp ]]; then
         CONTAINER_HTTP_PORT=8080
     fi
     CONTAINER_PUBLIC_DIR="$APP_PUBLIC"
@@ -597,6 +603,7 @@ docker_options() {
                 APACHE_HTTP_PORT=*) CONTAINER_HTTP_PORT="${argument#*=}" ;;
                 APACHE_HTTPS_PORT=*) CONTAINER_HTTPS_PORT="${argument#*=}" ;;
                 ROADRUNNER_HTTP_ADDRESS=*:*) CONTAINER_HTTP_PORT="${argument##*:}" ;;
+                FRANKENPHP_HTTP_PORT=?*) CONTAINER_HTTP_PORT="${argument#*=}" ;;
                 APP_PUBLIC_DIR=?*) CONTAINER_PUBLIC_DIR="${argument#*=}" ;;
             esac
         else

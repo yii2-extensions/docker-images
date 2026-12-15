@@ -3,17 +3,19 @@
 Every setting is an environment variable read when the container starts. The default is the value set by the image or,
 when the image does not set the variable, the value the entrypoint falls back to.
 
-The four flavors share the entrypoint and read the variables that concern them:
+The five flavors share the entrypoint and read the variables that concern them:
 
-| Sections                                                                                 | `apache` | `fpm` | `cli` | `road-runner` |
-| ---------------------------------------------------------------------------------------- | -------- | ----- | ----- | ------------- |
-| Application directory, Entrypoint, Service wait, Composer, Yii migrations, Startup hooks | yes      | yes   | yes   | yes           |
-| Apache and HTTPS, MPM event, Health endpoints                                            | yes      |       |       |               |
-| PHP-FPM health check                                                                     |          | yes   |       |               |
-| RoadRunner                                                                               |          |       |       | yes           |
-| PHP-FPM status, PHP, PHP-FPM pool                                                        | yes      | yes   |       |               |
-| Stopping                                                                                 | yes      | yes   | yes   | yes           |
-| Xdebug (`dev` and `full`)                                                                | yes      | yes   | yes   | yes           |
+| Sections                                                                                 | `apache` | `fpm` | `cli` | `road-runner` | `frankenphp` |
+| ---------------------------------------------------------------------------------------- | -------- | ----- | ----- | ------------- | ------------ |
+| Application directory, Entrypoint, Service wait, Composer, Yii migrations, Startup hooks | yes      | yes   | yes   | yes           | yes          |
+| Apache and HTTPS, MPM event, Health endpoints                                            | yes      |       |       |               |              |
+| PHP-FPM health check                                                                     |          | yes   |       |               |              |
+| RoadRunner                                                                               |          |       |       | yes           |              |
+| FrankenPHP                                                                               |          |       |       |               | yes          |
+| PHP-FPM status, PHP-FPM pool                                                             | yes      | yes   |       |               |              |
+| PHP                                                                                      | yes      | yes   |       |               | most         |
+| Stopping                                                                                 | yes      | yes   | yes   | yes           | yes          |
+| Xdebug (`dev` and `full`)                                                                | yes      | yes   | yes   | yes           | yes          |
 
 ## Startup sequence
 
@@ -22,14 +24,16 @@ The entrypoint runs these steps in order and then starts the command.
 1. Prints a banner with the flavor, variant, PHP version, user, `YII_ENV` and `YII_DEBUG`.
 2. Checks the [application directory](#application-directory), creates the runtime state in `/run/yii2` (`apache`,
    `fpm`) and the application directories, configures Apache (`apache`), checks the PHP-FPM settings (`fpm`) or the
-   RoadRunner settings and chooses the RoadRunner configuration file (`road-runner`), fixes permissions (root).
+   RoadRunner settings and chooses the RoadRunner configuration file (`road-runner`) or the FrankenPHP settings and
+   Caddyfile (`frankenphp`), fixes permissions (root).
 3. Waits for the configured services, when enabled.
 4. Runs `composer install`, unless skipped.
 5. Runs the Yii migrations, when enabled.
 6. Runs the [startup hooks](#startup-hooks) of a derived image, when it adds any.
-7. Starts the image's own process, `supervisord` with Apache and PHP-FPM (`apache`), PHP-FPM (`fpm`) or RoadRunner under
-   `tini` (`road-runner`), or, when a command is given, runs that command instead (under `tini` in `road-runner`). The
-   `cli` flavor always has a command, `php -a` by default, and runs it under `tini` (see [Stopping](#stopping)).
+7. Starts the image's own process, `supervisord` with Apache and PHP-FPM (`apache`), PHP-FPM (`fpm`), RoadRunner under
+   `tini` (`road-runner`) or FrankenPHP under `tini` (`frankenphp`), or, when a command is given, runs that command
+   instead (under `tini` in `road-runner` and `frankenphp`). The `cli` flavor always has a command, `php -a` by default,
+   and runs it under `tini` (see [Stopping](#stopping)).
 
 Step 2 creates `runtime` under `APP_BASE_DIR` and `assets` and `uploads` under its `APP_PUBLIC_DIR` (`runtime`,
 `web/assets` and `web/uploads` under `/var/www/app` with the defaults) and writes the Apache ports and defines for
@@ -42,9 +46,9 @@ configuration files.
 ## Users and privileges
 
 The stack runs as the container user: `www-data` by default, any UID:GID with `--user` (no passwd entry needed), or root
-with `--user root`, where Apache and PHP-FPM drop their workers to `www-data`, RoadRunner and its workers run as
-`www-data`, and a `cli` command runs as root. `supervisord` cannot assign programs to another user unless it is root, so
-custom programs in `/etc/supervisor/conf.d` of the `apache` flavor only keep `user=` lines in root mode.
+with `--user root`, where Apache and PHP-FPM drop their workers to `www-data`, RoadRunner and its workers and FrankenPHP
+run as `www-data`, and a `cli` command runs as root. `supervisord` cannot assign programs to another user unless it is
+root, so custom programs in `/etc/supervisor/conf.d` of the `apache` flavor only keep `user=` lines in root mode.
 
 | Path                   | Content                                                                        | Flavors         |
 | ---------------------- | ------------------------------------------------------------------------------ | --------------- |
@@ -56,11 +60,12 @@ custom programs in `/etc/supervisor/conf.d` of the `apache` flavor only keep `us
 | `/run/yii2/tmp`        | PHP upload and temporary files                                                 | `apache`, `fpm` |
 
 The entrypoint creates the directories of its flavor at every start for the running user; in root mode they belong to
-root, except `sessions` and `tmp`, which belong to `www-data`. The `cli` and `road-runner` flavors keep no state there:
-the command line uses `/tmp`, and RoadRunner talks to its workers through pipes. `/etc/apache2/envvars` sources
-`runtime.env` only when the calling user owns it, so run `docker exec` as the container user (the default) to get the
-same Apache configuration. In root mode nothing that root sources, executes or loads as configuration is writable by
-`www-data`; in the non-root modes no process can become root.
+root, except `sessions` and `tmp`, which belong to `www-data`. The `cli`, `road-runner` and `frankenphp` flavors keep no
+state there: the command line uses `/tmp`, RoadRunner talks to its workers through pipes, and FrankenPHP keeps Caddy's
+state and PHP's temporary files and sessions in `/tmp`. `/etc/apache2/envvars` sources `runtime.env` only when the
+calling user owns it, so run `docker exec` as the container user (the default) to get the same Apache configuration. In
+root mode nothing that root sources, executes or loads as configuration is writable by `www-data`; in the non-root modes
+no process can become root.
 
 A read-only root filesystem works with tmpfs mounts for the runtime state and the temporary directory, plus writable
 application directories when the application is part of the image (`/app/runtime` and `/app/public/assets` in the other
@@ -78,7 +83,13 @@ Ports 80 and 443 of the `apache` flavor can be bound by a non-root user under `d
 remedy when a configured port is privileged for the running user. PHP-FPM of the `fpm` flavor listens on port 9000 on
 every address of the container, for the web server on the same network; never publish that port. RoadRunner of the
 `road-runner` flavor serves HTTP on `ROADRUNNER_HTTP_ADDRESS` (port 8080 on every address by default) and its status
-plugin on loopback port 2114.
+plugin on loopback port 2114. FrankenPHP of the `frankenphp` flavor serves HTTP on `FRANKENPHP_HTTP_PORT` (8080) on
+every address, its admin API nowhere by default.
+
+The `frankenphp` flavor runs as any user with no capability and with `no-new-privileges`
+(`--cap-drop ALL --security-opt no-new-privileges`), because the image removes the file capability that upstream gives
+the FrankenPHP binary to bind ports below 1024; with a read-only root filesystem it needs `--tmpfs /tmp` only. Root mode
+needs the capabilities that let root hand FrankenPHP to `www-data`.
 
 ## Application directory
 
@@ -87,12 +98,12 @@ plugin on loopback port 2114.
 | `APP_BASE_DIR`   | `/var/www/app` (`apache`), `/app` (other flavors) | Absolute path of the application; the startup directories, Composer and migrations use it.   |
 | `APP_PUBLIC_DIR` | `web` (`apache`), `public` (other flavors)        | Public directory relative to `APP_BASE_DIR`: the document root, with `assets` and `uploads`. |
 
-The `fpm`, `cli` and `road-runner` flavors default to `/app` and `public/`, as the Yii 22.0 basic template and the
-runtime layers of the starter have it, with `WORKDIR /app`; the web server in front of `fpm` serves `APP_PUBLIC_DIR` and
-must see the application at the same path, and the RoadRunner configuration of the image serves it and runs its
-`index.php`. In the `apache` flavor the defaults are the paths of the earlier releases: a container that sets neither
-variable behaves as before. To mount the application at `/app` with a `public/` directory in the `apache` flavor, on an
-unprivileged HTTP port without HTTPS:
+The `fpm`, `cli`, `road-runner` and `frankenphp` flavors default to `/app` and `public/`, as the Yii 22.0 basic template
+and the runtime layers of the starter have it, with `WORKDIR /app`; the web server in front of `fpm` serves
+`APP_PUBLIC_DIR` and must see the application at the same path, and the RoadRunner configuration and the Caddyfile of
+the image serve it and run its `index.php`. In the `apache` flavor the defaults are the paths of the earlier releases: a
+container that sets neither variable behaves as before. To mount the application at `/app` with a `public/` directory in
+the `apache` flavor, on an unprivileged HTTP port without HTTPS:
 
 ```bash
 docker run -d --name app --user "$(id -u):$(id -g)" -p 127.0.0.1:8080:8080 \
@@ -478,6 +489,215 @@ package.
 included, to standard error, as JSON lines by default (`ROADRUNNER_LOG_MODE=production`) or as text with
 `ROADRUNNER_LOG_MODE=development`, and one start line to standard output.
 
+## FrankenPHP
+
+The `frankenphp` flavor runs [FrankenPHP](https://frankenphp.dev/) (`frankenphp run`, release `1.14.1`, set by
+`FRANKENPHP_VERSION` in `docker-bake.hcl` and named by the label `io.github.yii2-extensions.frankenphp.version`) in
+`APP_BASE_DIR`, under `tini`. FrankenPHP is a PHP application server built on [Caddy](https://caddyserver.com/): one
+process answers HTTP, serves the files of the public directory and runs PHP in threads of its own, so its PHP is
+thread-safe (ZTS) in every version. The image is built on the upstream image
+`dunglas/frankenphp:<version>-php<PHP>-trixie` with the extensions of the other flavors, and serves plain HTTP: HTTPS
+belongs to a reverse proxy in front of it.
+
+It serves in one of two modes, chosen by `FRANKENPHP_MODE`, with the same image:
+
+- **`classic`** (default): every request runs the entry script, `index.php` of the public directory, from the start, as
+  PHP-FPM does. Any PHP application works as it is, Xdebug included.
+- **`worker`**: `FRANKENPHP_WORKER_COUNT` workers boot the entry script once each and then serve request after request,
+  keeping the application in memory. The entry script must be a worker script, which calls `frankenphp_handle_request()`
+  in a loop (see below).
+
+| Variable                   | Default        | Description                                                                                                   |
+| -------------------------- | -------------- | ------------------------------------------------------------------------------------------------------------- |
+| `FRANKENPHP_HTTP_PORT`     | `8080`         | Port of the HTTP server, on every address of the container.                                                   |
+| `FRANKENPHP_MODE`          | `classic`      | `classic` or `worker`.                                                                                        |
+| `FRANKENPHP_WORKER_COUNT`  | twice the CPUs | Workers of the worker mode, each a thread that runs the entry script.                                         |
+| `FRANKENPHP_MAX_REQUESTS`  | `0`            | Requests after which FrankenPHP restarts a PHP thread, a worker included; `0` never restarts one.             |
+| `FRANKENPHP_ADMIN_ADDRESS` | `off`          | Caddy's admin API: `off`, a Unix socket (`unix//tmp/frankenphp-admin.sock`) or a loopback `host:port`.        |
+| `FRANKENPHP_STOP_TIMEOUT`  | `7`            | Seconds a stop may take before the requests still running are cut, `0` for none; see [Stopping](#frankenphp). |
+| `FRANKENPHP_CADDYFILE`     | unset          | Caddyfile to use instead of `Caddyfile` in `APP_BASE_DIR`; absolute, or relative to `APP_BASE_DIR`.           |
+| `HEALTHCHECK_PATH`         | `/.healthz`    | Path the Caddyfile answers itself to the loopback address and the health check asks for.                      |
+
+**Caddyfile.** FrankenPHP reads the file `FRANKENPHP_CADDYFILE` names, otherwise the application's `Caddyfile` in
+`APP_BASE_DIR`, otherwise the image's `/etc/frankenphp/Caddyfile`, and uses it as it is: the image passes nothing on the
+command line but the file, and FrankenPHP runs in `APP_BASE_DIR`, where the relative paths of the file start. The image
+and the file agree through the variables above (`FRANKENPHP_CADDYFILE` and `FRANKENPHP_STOP_TIMEOUT` aside, which belong
+to the image), `APP_BASE_DIR` and `APP_PUBLIC_DIR`, which Caddy expands in the file (`{$VAR}`) and the entrypoint always
+sets, restoring the default of one that is empty or removed from the container environment: an empty
+`FRANKENPHP_HTTP_PORT` would make Caddy listen on port 80. The image's file reads all of them; an application's own file
+should too. A file that sets its own values keeps them, and the container is unhealthy unless the file answers
+`HEALTHCHECK_PATH` on `FRANKENPHP_HTTP_PORT`. At every start the entrypoint logs which file it uses, the values of
+`FRANKENPHP_HTTP_PORT` and `HEALTHCHECK_PATH`, and a warning with the remedy when the file does not read them; it logs
+the mode and the bound of the stop. A missing `FRANKENPHP_CADDYFILE` file stops the container with a remedy, and so do a
+port other than 1 to 65535, a mode other than `classic` and `worker`, a worker count that is not a positive number, a
+restart count that is not a number, an admin address that is not `off`, `unix//` with an absolute path or a loopback
+address on another port than the HTTP server (`localhost`, `127.x.x.x` or `[::1]`), a stop bound that is not a number of
+seconds, and a `HEALTHCHECK_PATH` with a query, with other characters than letters, digits and `/ _ . ~ -`, or with a
+`.` or `..` segment, which Caddy removes from the request path but not from the path the Caddyfile matches.
+
+The variables of the upstream image, `SERVER_NAME`, `SERVER_ROOT`, `FRANKENPHP_CONFIG`, `CADDY_GLOBAL_OPTIONS`,
+`CADDY_EXTRA_CONFIG` and `CADDY_SERVER_EXTRA_DIRECTIVES`, mean something only to a Caddyfile that reads them; the
+image's does not. The entrypoint logs a warning for each one that is set and that the file in use does not read, with
+the variable to set instead (`FRANKENPHP_HTTP_PORT`, `APP_PUBLIC_DIR`, `FRANKENPHP_MODE`) or the advice to write an own
+Caddyfile.
+
+A complete `Caddyfile` for an application, the image's own file, which FrankenPHP can also read outside the image when
+the variables are set:
+
+```caddyfile
+# The mode, imported by the name FRANKENPHP_MODE gives it
+(frankenphp-mode-classic) {
+}
+
+(frankenphp-mode-worker) {
+    worker {
+        file {$APP_BASE_DIR}/{$APP_PUBLIC_DIR}/index.php
+        num {$FRANKENPHP_WORKER_COUNT}
+    }
+}
+
+{
+    admin {$FRANKENPHP_ADMIN_ADDRESS}
+    auto_https off
+
+    servers {
+        protocols h1 h2c
+    }
+
+    frankenphp {
+        max_requests {$FRANKENPHP_MAX_REQUESTS}
+        import frankenphp-mode-{$FRANKENPHP_MODE}
+    }
+}
+
+http://:{$FRANKENPHP_HTTP_PORT} {
+    root * {$APP_BASE_DIR}/{$APP_PUBLIC_DIR}
+    log
+    encode zstd br gzip
+
+    header {
+        ?Referrer-Policy "strict-origin-when-cross-origin"
+        ?X-Content-Type-Options "nosniff"
+        ?X-Frame-Options "SAMEORIGIN"
+        -Server
+    }
+
+    # the health check, answered by Caddy to the container only
+    @health {
+        path {$HEALTHCHECK_PATH}
+        remote_ip 127.0.0.1 ::1
+    }
+    log_skip @health
+    respond @health "OK" 200
+
+    # hidden files, and every PHP file but the entry script
+    @hidden {
+        path */.*
+        not path /.well-known/*
+    }
+    respond @hidden 403
+
+    @php {
+        path *.php *.php/*
+        not path /index.php /index.php/*
+    }
+    respond @php 403
+
+    php_server {
+        try_files {path} index.php
+    }
+}
+```
+
+Caddy indents with tabs and logs a warning at every start for a file that `frankenphp fmt` would change, as it would
+this one, indented with spaces here; run `frankenphp fmt --overwrite Caddyfile` after copying or editing it. Add the
+application's own directives inside the site block, for example a `header` with its Content-Security-Policy or a
+`@static` matcher with `header Cache-Control` for files whose names change with their content.
+
+**What the image's Caddyfile serves.** A file of the public directory that exists is served as it is, compressed with
+zstd, Brotli or gzip when the client accepts it; every other path goes to the entry script, `/index.php` without path
+info (`/site/about` keeps its request URI, from which Yii reads the route), and a request for `/index.php/<path>` passes
+`/<path>` as path info. It refuses with 403 the hidden files and directories (`.htaccess`, `.git`, `.env`), except
+`/.well-known/`, and every PHP file but the entry script, also below `uploads/`, so only the entry script runs, as in
+the other web flavors. Answers get `X-Content-Type-Options: nosniff`, `X-Frame-Options: SAMEORIGIN` and
+`Referrer-Policy: strict-origin-when-cross-origin` unless the application sets them, and no `Server` header; PHP sends
+no `X-Powered-By` (`PHP_EXPOSE=0`). It sets no Content-Security-Policy and no cache lifetime for static files, which
+depend on the application. HTTP/2 without TLS (h2c) is answered to clients that use it with prior knowledge, as reverse
+proxies can; there is no HTTP/3 without TLS.
+
+**Worker mode.** A worker script boots the application once and then hands each request to it:
+
+```php
+<?php
+
+// public/index.php of the worker mode: boot once, then serve request after request
+require dirname(__DIR__) . '/vendor/autoload.php';
+
+$application = require dirname(__DIR__) . '/config/bootstrap.php';
+
+$handler = static function () use ($application): void {
+    $application->handle(); // the application serves the current request from the superglobals
+};
+
+while (frankenphp_handle_request($handler)) {
+    gc_collect_cycles();
+}
+```
+
+Such a script cannot serve the classic mode: there `frankenphp_handle_request()` throws, and the request answers 500. A
+Yii application needs a runner that resets its state between requests, such as the one the starter's worker layer uses.
+When the image's Caddyfile is used, the entrypoint refuses to start the worker mode without a readable `index.php` in
+the public directory. A request that arrives while the workers boot waits for one; a worker that fails at boot is logged
+and started again, and after six failures in a row, about three seconds, FrankenPHP and the container exit with status 1
+(`too many consecutive failures`). The workers keep the application in memory: load a code change by restarting the
+container, or by restarting the workers through the admin API
+(`FRANKENPHP_ADMIN_ADDRESS=unix//tmp/frankenphp-admin.sock`, then
+`curl --unix-socket /tmp/frankenphp-admin.sock -X POST http://localhost/frankenphp/workers/restart` in the container).
+FrankenPHP can also watch the files and restart the workers itself (`watch` in the `worker` block of an own Caddyfile);
+the image does not turn that on. Xdebug 3.5 in the `dev` and `full` variants debugs a worker at its boot only, not each
+request (Xdebug 3.6 changes that); debug in the classic mode. `FRANKENPHP_MAX_REQUESTS` recycles a worker after that
+many requests, against memory that the application leaks; FrankenPHP marks the setting experimental.
+
+**PHP settings.** The variant's `php.ini` settings apply as in the other flavors, then
+`/usr/local/etc/php/frankenphp.d/zz-frankenphp.ini`, which only FrankenPHP reads (the entrypoint adds the directory to
+`PHP_INI_SCAN_DIR` for it), so a command given to `docker run` or `docker exec` keeps the variant's settings. That file
+applies the `PHP_*` variables of the [PHP](#php) section that have a meaning here, with the defaults of the `apache` and
+`fpm` flavors: `PHP_ALLOW_URL_FOPEN`, `PHP_ALLOW_URL_INCLUDE`, `PHP_DATE_TIMEZONE`, `PHP_DISABLE_FUNCTIONS`,
+`PHP_DISPLAY_ERRORS`, `PHP_ERROR_REPORTING`, `PHP_EXPOSE`, `PHP_MAX_EXECUTION_TIME`, `PHP_MAX_FILE_UPLOADS`,
+`PHP_MAX_INPUT_TIME`, `PHP_MAX_INPUT_VARS`, `PHP_MEMORY_LIMIT`, `PHP_POST_MAX_SIZE` and `PHP_UPLOAD_MAX_FILESIZE`; it
+logs PHP errors (`log_errors`), which FrankenPHP writes to Caddy's log. `PHP_DISPLAY_STARTUP_ERRORS`, `PHP_ERROR_LOG`,
+`PHP_LOG_ERRORS`, `PHP_SESSION_HANDLER`, `PHP_SESSION_PATH` and the `PHP_FPM_*` variables do not apply: PHP sessions are
+stored in `/tmp`. The file also turns the JIT off in every variant, whatever the variant's file says: the server's
+threads share one JIT buffer, FrankenPHP 1.14.1 fixed a use-after-free in its JIT support, and a Yii request spends its
+time waiting for databases more than running PHP code; `opcache.jit` in an own `php_ini` global option of the Caddyfile
+turns it on again. It sets `imagick.set_single_thread=1`, as FrankenPHP advises: ImageMagick's own OpenMP threads can
+conflict with FrankenPHP's. That is php-imagick's default too; the image keeps it in place. Many concurrent Imagick
+operations ran without a failure with and without it, which does not prove the conflict cannot happen.
+`max_execution_time` counts wall-clock time here, so it also ends a request that waits.
+
+**Health check.** The `healthcheck` command, which the Docker `HEALTHCHECK` runs with the timing of the other flavors,
+asks FrankenPHP on `127.0.0.1`, port `FRANKENPHP_HTTP_PORT`, for `HEALTHCHECK_PATH`, by default `/.healthz`, and fails
+unless it answers with a 2xx status within three seconds. The Caddyfile answers that path itself, without PHP, to the
+loopback address only and outside the access log; other clients get what any request for that path gets, a 403 for the
+default, which is a hidden path, or the application's answer for another path. The check fails while FrankenPHP is down
+or not listening yet. Caddy starts its HTTP server and FrankenPHP's workers in no fixed order, so in the worker mode the
+check can pass while the workers still boot; a request that arrives then waits for a worker, and workers that cannot
+boot end the container instead. Its output says why it failed: no answer on the port, or the status of the answer (403,
+or the application's 404, when the file does not answer the path). Like the other health checks, it is a PHP script run
+without `php.ini` that needs no extra package.
+
+**Admin API.** Caddy's admin API can replace the whole server configuration, so it is off by default
+(`FRANKENPHP_ADMIN_ADDRESS=off`, which Caddy logs as a warning at start). Turn it on to restart the workers or read the
+metrics, on a Unix socket, which only processes of the container can reach and which no URL names
+(`unix//tmp/frankenphp-admin.sock`), or on a loopback address (`localhost:2019`), which PHP code of the application
+could reach with an HTTP client. The entrypoint refuses any other address.
+
+**Logs.** FrankenPHP writes Caddy's log to standard error as JSON lines: the start, a line per request (the access log
+of the image's Caddyfile, without the health checks), and the PHP errors and `error_log()` calls of the requests, as
+entries of the `http.handlers.php` logger. Caddy keeps its state (the autosaved configuration, an instance id, locks) in
+`XDG_CONFIG_HOME` and `XDG_DATA_HOME`, both under `/tmp/frankenphp`, which every user can write, so a read-only root
+filesystem needs `--tmpfs /tmp` only; it obtains no certificate.
+
 ## Stopping
 
 `docker stop`, `docker compose stop` and `docker compose down` send the image's `STOPSIGNAL` to the container's main
@@ -582,6 +802,43 @@ container environment, and logs the bound at every start.
 A command given to `docker run` runs under `tini` instead of RoadRunner, without `yii2-roadrunner`, and receives
 `SIGTERM` itself.
 
+### `frankenphp`
+
+The stop signal is `SIGTERM`. FrankenPHP runs under `tini`, the container's main process, which passes the signal on and
+reaps the processes that PHP code leaves behind; between the two, the image's `yii2-frankenphp` script passes the signal
+on to FrankenPHP and bounds the stop. Caddy stops accepting connections, lets the requests in flight finish, in the
+classic and the worker mode, stops the PHP threads and exits with status 0, in every user mode: without requests in
+flight a stop takes well under a second, with a three-second request in flight about as long as the request.
+
+Neither FrankenPHP nor Caddy ends a running request on a stop: Caddy's own `grace_period` would close the client's
+connection, but PHP would still run the request to its end, so the image sets none. The image bounds the stop instead:
+when FrankenPHP still runs `FRANKENPHP_STOP_TIMEOUT` seconds after the stop signal (default `7`), `yii2-frankenphp` logs
+a warning (`FrankenPHP was still running 7 seconds after the stop signal`, naming the variable) and ends FrankenPHP with
+`SIGKILL`: once its graceful stop has begun, Caddy acts on no other signal until it ends, `SIGQUIT` included. The
+requests still running are cut: their clients get no answer, the connection closes. The container exits with status 143
+within a second of the bound, inside the 10-second grace period of `docker stop` and Compose, in every user mode.
+
+| Status | Stop                                                                                                 |
+| ------ | ---------------------------------------------------------------------------------------------------- |
+| `0`    | Every request ended before `FRANKENPHP_STOP_TIMEOUT`, with its whole answer.                         |
+| `143`  | A request still ran at `FRANKENPHP_STOP_TIMEOUT` and was cut.                                        |
+| `137`  | The runtime killed the container: its grace period ended first, or `FRANKENPHP_STOP_TIMEOUT` is `0`. |
+
+FrankenPHP exits with status 1 when it cannot start, for example when the Caddyfile is invalid or the workers cannot
+boot. `SIGQUIT` as the first signal, or a second `SIGINT` after a first one, ends Caddy at once with status 2; after a
+`SIGTERM` they wait for the graceful stop, like a second `SIGTERM`.
+
+To give requests more time, raise `FRANKENPHP_STOP_TIMEOUT` together with the grace period of the runtime, keeping the
+latter at least two seconds longer: for example `FRANKENPHP_STOP_TIMEOUT=25` with `docker stop --time 30`, Compose
+`stop_grace_period: 30s` or Kubernetes `terminationGracePeriodSeconds: 30`. `FRANKENPHP_STOP_TIMEOUT=0` sets no bound:
+FrankenPHP waits for the requests however long they take, until the runtime kills the container. The entrypoint stops
+with a remedy when the value is not a number of seconds, takes the default when it is empty or removed from the
+container environment, and logs the bound at every start. `max_execution_time` (`PHP_MAX_EXECUTION_TIME`, default `30`)
+still ends a request that runs longer, stop or not.
+
+A command given to `docker run` runs under `tini` instead of FrankenPHP, without `yii2-frankenphp`, and receives
+`SIGTERM` itself.
+
 ## PHP-FPM status
 
 | Variable              | Default       | Description                                                                                                                                                          |
@@ -633,9 +890,10 @@ Change the two paths of the `location` when you change `PHP_FPM_STATUS_PATH` or 
 
 ## PHP
 
-These values are applied to web requests through the PHP-FPM pool, in the `apache` and `fpm` flavors. The CLI, and so
-the `cli` and `road-runner` flavors, uses the variant `php.ini` settings (the `road-runner` image adds
-`display_errors = stderr`, see [RoadRunner](#roadrunner)); those images do not set these variables.
+These values are applied to web requests through the PHP-FPM pool, in the `apache` and `fpm` flavors, and most of them
+to the requests of the `frankenphp` flavor through a file only FrankenPHP reads (see [FrankenPHP](#frankenphp) for the
+list). The CLI, and so the `cli` and `road-runner` flavors, uses the variant `php.ini` settings (the `road-runner` image
+adds `display_errors = stderr`, see [RoadRunner](#roadrunner)); those images do not set these variables.
 `PHP_DISABLE_FUNCTIONS` is passed to the PHP-FPM master on its command line instead, so it also applies to any pool you
 add. A pool can disable more functions with `php_admin_value[disable_functions]` but cannot re-enable the ones in the
 variable; change the variable instead (empty disables nothing). On PHP 8.6, whose images are thread-safe, a pool's

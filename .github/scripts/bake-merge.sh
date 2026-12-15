@@ -26,6 +26,12 @@
 #   BAKE_PLATFORMS    Space-separated platforms every stable target must have (for example `linux/amd64 linux/arm64`).
 #   BAKE_ROLLING      `false` hands over only the frozen tags (those that exist only because VERSION is set).
 #   BAKE_DRY_RUN      `true` prints the manifest lists without pushing them.
+#   BAKE_READ_ATTEMPTS
+#                     Attempts to read back a manifest list this run has just pushed, default 4. GHCR has answered
+#                     "not found" to a read right after a successful push by digest; the list appeared seconds later.
+#   BAKE_READ_RETRY_DELAY
+#                     Seconds before the first retry of that read, doubled for each further retry, default 2 (at most
+#                     14 seconds in all with the defaults).
 #   IMAGE, NAMESPACE, VERSION are read by docker-bake.hcl itself.
 #
 # Outputs (GITHUB_OUTPUT): `published`, a JSON array with one `{target, image, digest, tags}` object per manifest list
@@ -52,6 +58,17 @@ read -r -a platforms <<<"$BAKE_PLATFORMS"
 rolling="${BAKE_ROLLING:-true}"
 dry_run="${BAKE_DRY_RUN:-false}"
 version="${VERSION:-}"
+read_attempts="${BAKE_READ_ATTEMPTS:-4}"
+read_retry_delay="${BAKE_READ_RETRY_DELAY:-2}"
+
+# Decimal numbers only; a leading zero is dropped, so that arithmetic does not read `08` as an octal number.
+if [[ ! "$read_attempts" =~ ^[0-9]+$ ]] || ((10#$read_attempts == 0)); then
+    die "BAKE_READ_ATTEMPTS must be a positive integer (got '${read_attempts}')."
+fi
+[[ "$read_retry_delay" =~ ^[0-9]+$ ]] ||
+    die "BAKE_READ_RETRY_DELAY must be a non-negative integer (got '${read_retry_delay}')."
+read_attempts=$((10#$read_attempts))
+read_retry_delay=$((10#$read_retry_delay))
 
 if [[ "$rolling" != true && -z "$version" ]]; then
     die "BAKE_ROLLING=false requires VERSION, otherwise there is nothing to publish."
@@ -77,6 +94,26 @@ digests_by_target() {
 # Prints the manifest or index stored in the registry as repository@digest.
 raw_manifest() {
     "$docker_bin" buildx imagetools inspect --raw "$1@$2"
+}
+
+# Usage: read_pushed_manifest <repository> <digest>
+# Prints the manifest list this run has just pushed as repository@digest, reading it again after a short, growing delay
+# while the registry does not show it yet (BAKE_READ_ATTEMPTS, BAKE_READ_RETRY_DELAY). Only this read retries: the
+# per-platform indexes and attestation manifests were pushed by earlier jobs and tested since, so a failed read of
+# one of those is a real fault.
+read_pushed_manifest() {
+    local attempt manifest delay="$read_retry_delay"
+    for ((attempt = 1; ; attempt++)); do
+        if manifest="$(raw_manifest "$1" "$2")"; then
+            printf '%s\n' "$manifest"
+            return 0
+        fi
+        ((attempt < read_attempts)) || return 1
+        printf '::warning::Cannot read %s@%s right after pushing it (attempt %d of %d); retrying in %ds.\n' \
+            "$1" "$2" "$attempt" "$read_attempts" "$delay" >&2
+        sleep "$delay"
+        delay=$((delay * 2))
+    done
 }
 
 # Usage: entries <manifest list JSON>...
@@ -251,7 +288,7 @@ for i in "${!targets[@]}"; do
         die "${targets[$i]}: cannot push the manifest list ${repository}@${list_digest}."
 
     # Read the list back by that digest: the content checked is the content that is signed and later tagged.
-    published_list="$(raw_manifest "$repository" "$list_digest")" ||
+    published_list="$(read_pushed_manifest "$repository" "$list_digest")" ||
         die "${targets[$i]}: cannot read ${repository}@${list_digest}."
     if [[ "$(jq -cS . <<<"$published_list")" != "$(jq -cS . <<<"$planned")" ]]; then
         die "${targets[$i]}: manifest list ${repository}@${list_digest} differs from the planned one."

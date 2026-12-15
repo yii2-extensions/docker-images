@@ -27,6 +27,9 @@ if (preg_match('/^[a-z0-9-]{1,64}$/', $warning) === 1) {
 
 header('Content-Type: application/json; charset=utf-8');
 
+// The shell functions of the image's default PHP_DISABLE_FUNCTIONS, reported as available or not
+$shellFunctions = ['exec', 'passthru', 'shell_exec', 'system', 'proc_open', 'popen'];
+
 echo json_encode(
     [
         'fixture' => 'ok',
@@ -38,6 +41,7 @@ echo json_encode(
         'https' => ($_SERVER['HTTPS'] ?? '') === 'on',
         'uid' => posix_geteuid(),
         'exec_available' => function_exists('exec'),
+        'shell_functions_available' => array_combine($shellFunctions, array_map('function_exists', $shellFunctions)),
         'constants' => [
             'E_ALL' => E_ALL,
             'E_DEPRECATED' => E_DEPRECATED,

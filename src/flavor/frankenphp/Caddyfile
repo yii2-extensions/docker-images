@@ -1,0 +1,90 @@
+#==============================================================================
+# Caddyfile of the frankenphp flavor, used when the application has no
+# Caddyfile of its own (and FRANKENPHP_CADDYFILE names no other file)
+#
+# FrankenPHP runs in APP_BASE_DIR. Every value the image depends on comes from
+# an environment variable that the entrypoint always sets (Caddy expands
+# {$VAR} in this file): FRANKENPHP_HTTP_PORT, HEALTHCHECK_PATH (the health
+# check asks for it), FRANKENPHP_MODE, FRANKENPHP_WORKER_COUNT,
+# FRANKENPHP_MAX_REQUESTS, FRANKENPHP_ADMIN_ADDRESS, APP_BASE_DIR and
+# APP_PUBLIC_DIR. An application's own Caddyfile should read the same variables
+# (docs/configuration.md, FrankenPHP).
+#==============================================================================
+
+# The mode, imported by its name, FRANKENPHP_MODE: classic runs the entry script for every request; worker boots it
+# FRANKENPHP_WORKER_COUNT times, and each worker then serves request after request through frankenphp_handle_request()
+(frankenphp-mode-classic) {
+}
+
+(frankenphp-mode-worker) {
+	worker {
+		file {$APP_BASE_DIR}/{$APP_PUBLIC_DIR}/index.php
+		num {$FRANKENPHP_WORKER_COUNT}
+	}
+}
+
+{
+	# Off by default: the admin API can change the whole configuration; a Unix socket or a loopback address turns it
+	# on, for the restart of the workers (POST /frankenphp/workers/restart) and the metrics
+	admin {$FRANKENPHP_ADMIN_ADDRESS}
+
+	# Plain HTTP only, also for a host name; HTTPS belongs to a reverse proxy or to an own Caddyfile
+	auto_https off
+
+	servers {
+		# HTTP/1.1 and HTTP/2 without TLS (h2c, with prior knowledge), the protocols plain HTTP has
+		protocols h1 h2c
+	}
+
+	frankenphp {
+		# Requests after which FrankenPHP restarts a PHP thread, 0 for never
+		max_requests {$FRANKENPHP_MAX_REQUESTS}
+		import frankenphp-mode-{$FRANKENPHP_MODE}
+	}
+}
+
+http://:{$FRANKENPHP_HTTP_PORT} {
+	root * {$APP_BASE_DIR}/{$APP_PUBLIC_DIR}
+
+	# A JSON line per request on standard error, as the other flavors log their requests
+	log
+
+	# Compressed answers for the clients that accept them
+	encode zstd br gzip
+
+	# Defaults for the answers that do not set them, and no Server header
+	header {
+		?Referrer-Policy "strict-origin-when-cross-origin"
+		?X-Content-Type-Options "nosniff"
+		?X-Frame-Options "SAMEORIGIN"
+		-Server
+	}
+
+	# The health check: Caddy answers HEALTHCHECK_PATH itself, without PHP, to the container only and outside the
+	# access log; any other client gets what any other request for the path gets (403 for the default, a hidden path)
+	@health {
+		path {$HEALTHCHECK_PATH}
+		remote_ip 127.0.0.1 ::1
+	}
+	log_skip @health
+	respond @health "OK" 200
+
+	# Hidden files and directories, such as .htaccess or .git, are refused; /.well-known/ stays reachable
+	@hidden {
+		path */.*
+		not path /.well-known/*
+	}
+	respond @hidden 403
+
+	# Every PHP file but the entry script is refused, also with a path after the file name
+	@php {
+		path *.php *.php/*
+		not path /index.php /index.php/*
+	}
+	respond @php 403
+
+	# A file that exists is served as it is; every other request goes to the entry script
+	php_server {
+		try_files {path} index.php
+	}
+}
