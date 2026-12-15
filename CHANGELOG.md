@@ -5,8 +5,9 @@ All notable changes to this project will be documented in this file.
 The format is based on [Conventional Commits](https://www.conventionalcommits.org/en/v1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## v2.10.0 Under development
+## v2.10.0 December 15, 2026
 
+- fix: remove the font cache log from the images, whose line order changed the root filesystem layer at every build.
 - feat: add the `frankenphp` image flavor: FrankenPHP `1.14.1` in classic or worker mode, configured by variables its `Caddyfile` reads.
 
 ## v2.9.0 December 14, 2026
