@@ -12,6 +12,8 @@
 #==============================================================================
 
 readonly YII2_RUN_DIR=/run/yii2
+# PHP settings of the requests (server.ini and the flavor's own), scanned by the server only
+readonly YII2_PHP_SERVER_INI_DIR=/usr/local/etc/php/server.d
 
 # Applies a FAIL_ON_* policy: exits when the flag is true, otherwise logs and continues.
 # Usage: fail_or_continue <FLAG_NAME> <default true|false> <message>
@@ -82,10 +84,10 @@ runtime_unwritable() {
     exit 1
 }
 
-# Exports YII2_PHP_ERROR_REPORTING, the number PHP_ERROR_REPORTING stands for, which the PHP-FPM pool passes to PHP.
+# Exports YII2_PHP_ERROR_REPORTING, the number PHP_ERROR_REPORTING stands for, which server.ini passes to PHP.
 #
-# A pool file hands its values to PHP as they are written: the text `E_ALL & ~E_DEPRECATED` is not evaluated there and
-# PHP reads it as 0, so web requests would report no error at all. PHP evaluates the expression here instead; a value
+# An ini file hands the value of a variable to PHP as it is written: the text `E_ALL & ~E_DEPRECATED` is not evaluated
+# there and PHP reads it as 0, so web requests would report no error at all. PHP evaluates the expression here instead; a value
 # that is not an expression of error constants, numbers (`-1` included) and the operators `& | ^ ~ ( )` stops the
 # startup.
 php_error_reporting_resolve() {
@@ -105,6 +107,12 @@ php_error_reporting_resolve() {
     fi
 
     export YII2_PHP_ERROR_REPORTING="$level"
+}
+
+# Exports PHP_INI_SCAN_DIR for the server the flavor starts, which then reads the PHP settings of the requests after
+# conf.d: an empty entry stands for PHP's own conf.d, a value set for the container keeps its directories.
+php_server_ini_export() {
+    export PHP_INI_SCAN_DIR="${PHP_INI_SCAN_DIR-}:${YII2_PHP_SERVER_INI_DIR}"
 }
 
 # Creates the runtime directory tree of the flavor (YII2_RUN_SUBDIRS) for the running user; nothing when it has none.

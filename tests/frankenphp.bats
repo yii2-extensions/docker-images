@@ -427,26 +427,31 @@ listening() {
 # Users and privileges
 #------------------------------------------------------------------------------
 
-@test "runs FrankenPHP as www-data by default, and as any --user UID:GID" {
+@test "runs FrankenPHP as www-data by default, and as any --user UID:GID, storing PHP sessions in /run/yii2/sessions" {
+    local sessions='.session == {started: true, written: true, save_path: "/run/yii2/sessions"}'
     prepare_app
 
     start_container --volume "${APP_DIR}:/app:ro,Z" SKIP_COMPOSER_INSTALL=true
     assert_equal "$(lines 'frankenphp 33' 'tini 33' 'yii2-frankenphp 33')" "$(server_users)"
     assert_json "$(http_get /site/index)" '.uid == 33'
+    assert_json "$(http_get '/site/index?session=1')" "$sessions"
 
     start_container --user "${OTHER_UID}:${OTHER_UID}" --volume "${APP_DIR}:/app:ro,Z" SKIP_COMPOSER_INSTALL=true
     run -2 docker exec "$APP" getent passwd "$OTHER_UID"
     assert_equal "$(lines "frankenphp ${OTHER_UID}" "tini ${OTHER_UID}" "yii2-frankenphp ${OTHER_UID}")" \
         "$(server_users)"
+    assert_json "$(http_get '/site/index?session=1')" "$sessions"
 }
 
-@test "starts as root with --user root and runs FrankenPHP as www-data" {
+@test "starts as root with --user root and runs FrankenPHP as www-data, storing PHP sessions in /run/yii2/sessions" {
     prepare_app
 
     start_container --user root --volume "${APP_DIR}:/app:ro,Z" SKIP_COMPOSER_INSTALL=true
 
     assert_equal "$(lines 'frankenphp 33' 'tini 0' 'yii2-frankenphp 33')" "$(server_users)"
     assert_json "$(http_get /site/index)" '.uid == 33'
+    assert_json "$(http_get '/site/index?session=1')" \
+        '.session == {started: true, written: true, save_path: "/run/yii2/sessions"}'
 }
 
 @test "serves read-only as any user, logging no error, without capabilities and with no-new-privileges when not root" {
@@ -456,7 +461,7 @@ listening() {
     local user
     for user in "" "${OTHER_UID}:${OTHER_UID}"; do
         start_container ${user:+--user "$user"} --volume "${APP_DIR}:/app:ro,Z" --read-only --tmpfs /tmp \
-            --cap-drop ALL --security-opt no-new-privileges SKIP_COMPOSER_INSTALL=true
+            --tmpfs /run/yii2:mode=1777 --cap-drop ALL --security-opt no-new-privileges SKIP_COMPOSER_INSTALL=true
 
         assert_json "$(http_get /site/index)" '.fixture == "ok"'
         assert_equal "" "$(container_stderr | grep -F '"level":"error"' || true)" \
@@ -464,7 +469,8 @@ listening() {
     done
 
     # Root, which needs its capabilities to hand FrankenPHP to www-data
-    start_container --user root --volume "${APP_DIR}:/app:ro,Z" --read-only --tmpfs /tmp SKIP_COMPOSER_INSTALL=true
+    start_container --user root --volume "${APP_DIR}:/app:ro,Z" --read-only --tmpfs /tmp \
+        --tmpfs /run/yii2:mode=1777 SKIP_COMPOSER_INSTALL=true
 
     assert_json "$(http_get /site/index)" '.fixture == "ok" and .uid == 33'
     assert_equal "" "$(container_stderr | grep -F '"level":"error"' || true)" "Error lines as root"
@@ -562,14 +568,12 @@ listening() {
     assert_equal closed "$(listening 2019)" "Admin port 2019"
 }
 
-@test "restores the defaults of the image environment, the values its Caddyfile and PHP settings read" {
+@test "restores the defaults of the image environment, the values its Caddyfile reads" {
     # The defaults the entrypoint restores must be those of the image, so the two cannot drift apart
     local environment name expected
     environment="$(docker image inspect --format '{{range .Config.Env}}{{println .}}{{end}}' "$IMAGE")"
     for name in FRANKENPHP_HTTP_PORT FRANKENPHP_MODE FRANKENPHP_MAX_REQUESTS FRANKENPHP_ADMIN_ADDRESS \
-        FRANKENPHP_STOP_TIMEOUT PHP_MAX_EXECUTION_TIME PHP_MAX_FILE_UPLOADS PHP_MAX_INPUT_TIME PHP_MAX_INPUT_VARS \
-        PHP_MEMORY_LIMIT PHP_POST_MAX_SIZE PHP_UPLOAD_MAX_FILESIZE PHP_DISPLAY_ERRORS PHP_EXPOSE PHP_ALLOW_URL_FOPEN \
-        PHP_ALLOW_URL_INCLUDE PHP_DATE_TIMEZONE PHP_DISABLE_FUNCTIONS; do
+        FRANKENPHP_STOP_TIMEOUT; do
         if ! grep -q "^${name}=" <<<"$environment"; then
             printf 'The image environment does not set %s.\n' "$name" >&2
             return 1
@@ -578,12 +582,6 @@ listening() {
 
         run -0 run_container "${name}=" -- bash -c "printf 'value=[%s]\n' \"\${${name}}\""
 
-        if [[ "$name" == PHP_DISABLE_FUNCTIONS ]]; then
-            # empty disables no function, a value of its own; removed, the variable gets the image's default back
-            assert_equal "value=[]" "$(grep -E '^value=\[' <<<"$output")" "Empty ${name}"
-            unset PHP_DISABLE_FUNCTIONS
-            run -0 run_container --env PHP_DISABLE_FUNCTIONS -- bash -c 'printf "value=[%s]\n" "$PHP_DISABLE_FUNCTIONS"'
-        fi
         assert_equal "value=[${expected}]" "$(grep -E '^value=\[' <<<"$output")" "Restored ${name}"
     done
 }

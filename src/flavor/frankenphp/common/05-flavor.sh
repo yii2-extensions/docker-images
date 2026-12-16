@@ -15,9 +15,9 @@ readonly YII2_FLAVOR=frankenphp
 readonly APP_DEFAULT_BASE_DIR=/app
 readonly APP_DEFAULT_PUBLIC_DIR=public
 
-# Runtime state under /run/yii2 (20-runtime.sh): none, FrankenPHP keeps its state (XDG_CONFIG_HOME, XDG_DATA_HOME) and
-# PHP its temporary files in /tmp
-readonly YII2_RUN_SUBDIRS=()
+# Runtime state under /run/yii2 (20-runtime.sh): the PHP sessions of server.ini; FrankenPHP keeps its state
+# (XDG_CONFIG_HOME, XDG_DATA_HOME) and PHP its temporary files in /tmp
+readonly YII2_RUN_SUBDIRS=(sessions)
 
 # What the entrypoint logs about the running user, in root mode and otherwise
 readonly YII2_ROOT_MODE_MESSAGE="initializing as root, FrankenPHP runs as www-data"

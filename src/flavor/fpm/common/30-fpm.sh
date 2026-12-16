@@ -10,8 +10,6 @@
 # PHP_FPM_PROCESS_CONTROL_TIMEOUT seconds before the master terminates it.
 #==============================================================================
 
-# Default of PHP_FPM_PROCESS_CONTROL_TIMEOUT, as in the Dockerfile; restored when the variable is unset or empty
-readonly FPM_DEFAULT_PROCESS_CONTROL_TIMEOUT=5
 # Longest PHP_FPM_PING_PATH: the health check sends it three times in its request, which stays far below what one
 # FastCGI record holds (65,535 bytes)
 readonly FPM_MAX_PING_PATH_LENGTH=1024
@@ -20,37 +18,33 @@ readonly FPM_MAX_PING_PATH_LENGTH=1024
 # Entry points of the flavor, called by the entrypoint in this order
 #------------------------------------------------------------------------------
 
-# Prepares the environment before anything is logged.
+# Prepares the environment before anything is logged: nothing, the pool and server.ini hold the defaults.
 flavor_environment() {
-    # A variable passed without a value (-e VAR with VAR unset on the host) is removed from the container; restore the
-    # Dockerfile defaults of the values the command line, the health check and the stop depend on. An explicitly empty
-    # PHP_DISABLE_FUNCTIONS stays empty, as in the apache flavor.
-    export PHP_DISABLE_FUNCTIONS="${PHP_DISABLE_FUNCTIONS-exec,passthru,shell_exec,system,proc_open,popen}"
-    export PHP_FPM_PING_PATH="${PHP_FPM_PING_PATH-/fpm-ping}"
-    export PHP_FPM_STATUS_PATH="${PHP_FPM_STATUS_PATH-/fpm-status}"
-    export PHP_FPM_PROCESS_CONTROL_TIMEOUT="${PHP_FPM_PROCESS_CONTROL_TIMEOUT:-$FPM_DEFAULT_PROCESS_CONTROL_TIMEOUT}"
+    :
 }
 
 # Checks the PHP-FPM settings the image depends on, after the application directories exist.
 flavor_configure() {
     log INFO "Configuring PHP-FPM..."
 
-    # The health check asks PHP-FPM for this page; PHP-FPM accepts these characters in it
-    if [[ ! "$PHP_FPM_PING_PATH" =~ ^/[a-zA-Z0-9/_.~-]+$ ]]; then
-        log ERROR "PHP_FPM_PING_PATH must be an absolute URL path of letters, digits, slash, underscore, hyphen, dot or tilde (got '${PHP_FPM_PING_PATH}')"
-        log INFO "Remedy: unset PHP_FPM_PING_PATH or set a path such as /fpm-ping; the health check needs the ping page"
+    # The health check asks PHP-FPM for this page; PHP-FPM accepts these characters in it. Removed from the container
+    # (-e PHP_FPM_PING_PATH without a value), the image's default is gone too.
+    if [[ ! "${PHP_FPM_PING_PATH-}" =~ ^/[a-zA-Z0-9/_.~-]+$ ]]; then
+        log ERROR "PHP_FPM_PING_PATH must be an absolute URL path of letters, digits, slash, underscore, hyphen, dot or tilde (got '${PHP_FPM_PING_PATH-}')"
+        log INFO "Remedy: set PHP_FPM_PING_PATH to a path such as /fpm-ping, the image's default; the health check" \
+            "needs the ping page"
         exit 1
     fi
     if ((${#PHP_FPM_PING_PATH} > FPM_MAX_PING_PATH_LENGTH)); then
         log ERROR "PHP_FPM_PING_PATH must be at most ${FPM_MAX_PING_PATH_LENGTH} characters long (got ${#PHP_FPM_PING_PATH})"
-        log INFO "Remedy: unset PHP_FPM_PING_PATH or set a short path such as /fpm-ping; the health check needs the ping page"
+        log INFO "Remedy: set PHP_FPM_PING_PATH to a short path such as /fpm-ping; the health check needs the ping page"
         exit 1
     fi
 
     # The status page is opt-in, as in the apache flavor: PHP-FPM answers it to every FastCGI client, so it is
     # configured only with ENABLE_FPM_STATUS=true; an empty path disables it
     if [[ "${ENABLE_FPM_STATUS:-false}" == "true" ]]; then
-        if [[ -n "$PHP_FPM_STATUS_PATH" && ! "$PHP_FPM_STATUS_PATH" =~ ^/[a-zA-Z0-9/_.~-]+$ ]]; then
+        if [[ -n "${PHP_FPM_STATUS_PATH-}" && ! "$PHP_FPM_STATUS_PATH" =~ ^/[a-zA-Z0-9/_.~-]+$ ]]; then
             log ERROR "PHP_FPM_STATUS_PATH must be an absolute URL path of letters, digits, slash, underscore, hyphen, dot or tilde (got '${PHP_FPM_STATUS_PATH}')"
             log INFO "Remedy: set a path such as /fpm-status, or an empty value to disable the status page"
             exit 1
@@ -59,20 +53,24 @@ flavor_configure() {
         export PHP_FPM_STATUS_PATH=""
     fi
 
-    if [[ ! "$PHP_FPM_PROCESS_CONTROL_TIMEOUT" =~ ^[0-9]{1,4}$ ]]; then
-        log ERROR "PHP_FPM_PROCESS_CONTROL_TIMEOUT must be a number of seconds (got '${PHP_FPM_PROCESS_CONTROL_TIMEOUT}')"
-        log INFO "Remedy: set it to the seconds a running request may take when the container stops, for example ${FPM_DEFAULT_PROCESS_CONTROL_TIMEOUT}"
-        exit 1
+    # Unset, zz-fpm.conf applies its default
+    if [[ -n "${PHP_FPM_PROCESS_CONTROL_TIMEOUT+set}" ]]; then
+        if [[ ! "$PHP_FPM_PROCESS_CONTROL_TIMEOUT" =~ ^[0-9]{1,4}$ ]]; then
+            log ERROR "PHP_FPM_PROCESS_CONTROL_TIMEOUT must be a number of seconds (got '${PHP_FPM_PROCESS_CONTROL_TIMEOUT}')"
+            log INFO "Remedy: unset it, or set it to the seconds a running request may take when the container stops"
+            exit 1
+        fi
+        export PHP_FPM_PROCESS_CONTROL_TIMEOUT="$((10#$PHP_FPM_PROCESS_CONTROL_TIMEOUT))"
     fi
-    export PHP_FPM_PROCESS_CONTROL_TIMEOUT="$((10#$PHP_FPM_PROCESS_CONTROL_TIMEOUT))"
 
     log SUCCESS "PHP-FPM configured (FastCGI on port 9000, status page ${PHP_FPM_STATUS_PATH:-disabled})"
 }
 
-# Starts PHP-FPM in the foreground as the container's main process when no command is given. disable_functions is
-# set on the master, as in the apache flavor (supervisor conf.d/php-fpm.conf): the workers inherit it.
+# Starts PHP-FPM in the foreground as the container's main process when no command is given, with the PHP settings of
+# the requests.
 flavor_start() {
-    exec php-fpm --nodaemonize -d "disable_functions=${PHP_DISABLE_FUNCTIONS}"
+    php_server_ini_export
+    exec php-fpm --nodaemonize
 }
 
 # Runs the command given to the container as its main process.

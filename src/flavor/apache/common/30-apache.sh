@@ -51,8 +51,9 @@ apache_configure() {
     http_port="$(apache_port APACHE_HTTP_PORT 80)"
     https_port="$(apache_port APACHE_HTTPS_PORT 443)"
     health_path="$(apache_endpoint_path HEALTHCHECK_PATH /health)"
-    status_path="$(apache_endpoint_path PHP_FPM_STATUS_PATH /fpm-status)"
-    ping_path="$(apache_endpoint_path PHP_FPM_PING_PATH /fpm-ping)"
+    # No default here: the image's variables are the pool's, and a removed one disables the page as in the pool
+    status_path="$(apache_endpoint_path PHP_FPM_STATUS_PATH '')"
+    ping_path="$(apache_endpoint_path PHP_FPM_PING_PATH '')"
     static_cache_max_age="$(apache_static_cache_max_age)"
 
     if [[ "$static_cache_max_age" == 0 ]]; then
@@ -332,10 +333,6 @@ ssl_prepare_certificates() {
 
 # Prepares the environment before anything is logged.
 flavor_environment() {
-    # Docker and Compose remove an image variable passed without a value (-e VAR with VAR unset on the host), and
-    # supervisord refuses its configuration when %(ENV_PHP_DISABLE_FUNCTIONS)s cannot be expanded. Restore the
-    # Dockerfile default in that case; an explicitly empty value stays empty.
-    export PHP_DISABLE_FUNCTIONS="${PHP_DISABLE_FUNCTIONS-exec,passthru,shell_exec,system,proc_open,popen}"
     # supervisord reads it for the stopwaitsecs of Apache (conf.d/apache2.conf), so it must always be set
     YII2_APACHE_STOPWAITSECS="$(apache_stop_wait_seconds)"
     export YII2_APACHE_STOPWAITSECS

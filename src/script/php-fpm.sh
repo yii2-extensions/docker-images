@@ -29,6 +29,10 @@ apache_running() {
     [[ "$pid" =~ ^[0-9]+$ ]] && kill -0 "$pid" 2>/dev/null
 }
 
+# The PHP settings of the requests, in a directory only the servers scan (not the console programs of supervisord); an
+# empty entry stands for PHP's own conf.d, a value set for the container keeps its directories
+export PHP_INI_SCAN_DIR="${PHP_INI_SCAN_DIR-}:/usr/local/etc/php/server.d"
+
 /usr/local/sbin/php-fpm "$@" &
 readonly FPM_PID=$!
 

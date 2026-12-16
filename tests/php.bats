@@ -221,51 +221,76 @@ variant_extensions() {
         system: true, proc_open: true, popen: true}'
 }
 
-@test "keeps the default PHP_DISABLE_FUNCTIONS when the variable is removed from the container environment" {
-    only_for_flavors apache fpm frankenphp
-
-    # `--env NAME` without a value removes an image variable when NAME is not set where docker runs
-    unset PHP_DISABLE_FUNCTIONS
-    start_app --env PHP_DISABLE_FUNCTIONS
-
-    assert_json "$(http_get /site/index)" '.shell_functions_available == {exec: false, passthru: false,
-        shell_exec: false, system: false, proc_open: false, popen: false}'
-}
-
-@test "keeps serving with the defaults of the PHP-FPM pool variables when they are removed from the environment" {
-    only_for_flavors apache fpm
+@test "starts with the defaults of its PHP files when every PHP variable they read is removed from the environment" {
+    only_for_flavors apache fpm cli frankenphp
     local -a removed=()
     local name
 
-    run -0 run_in_image sh -c 'cat /usr/local/etc/php-fpm.d/*.conf | grep -o "[$]{PHP_[A-Z_]*" | sort -u'
-    for name in ${output//\$\{/}; do
+    # Every variable with a fallback in the PHP-FPM pool, conf.d and the server's directory
+    run -0 run_in_image sh -c 'cat /usr/local/etc/php-fpm.d/*.conf /usr/local/etc/php/conf.d/*.ini \
+        /usr/local/etc/php/server.d/*.ini 2>/dev/null | grep -o "[$]{PHP_[A-Z_]*:-" | cut -c 3- | cut -d : -f 1 \
+        | sort -u'
+    for name in $output; do
+        # `--env NAME` without a value removes an image variable when NAME is not set where docker runs
         unset "$name"
         removed+=(--env "$name")
     done
+    assert_less_than 0 "${#removed[@]}" "Variables with a fallback"
+
+    if [[ "$IMAGE_FLAVOR" == cli ]]; then
+        run -0 run_app "${removed[@]}" -- php -r 'echo "memory_limit=", ini_get("memory_limit"), "\n";'
+        assert_contains "$output" "memory_limit=256M"
+        return
+    fi
     start_app "${removed[@]}"
 
-    assert_json "$(http_get /site/index)" '.fixture == "ok" and .ini.memory_limit == "256M"'
+    assert_json "$(http_get /site/index)" '.fixture == "ok" and .ini.memory_limit == "256M"
+        and .shell_functions_available == {exec: false, passthru: false, shell_exec: false, system: false,
+        proc_open: false, popen: false}'
 }
 
-@test "falls back to the image's own default for every PHP-FPM pool variable" {
-    only_for_flavors apache fpm
-    local -A fallback=()
-    local entry name environment
+@test "writes the default of each PHP variable once: a fallback in its file, or an image variable without one" {
+    local environment entry name has_fallback in_image
 
-    run -0 run_in_image sh -c 'cat /usr/local/etc/php-fpm.d/*.conf | grep -o "[$]{PHP_[A-Z_]*[^}]*}"'
-    # The pool files load in name order, so a later fallback of the same variable is the one PHP-FPM uses
+    environment="$(docker image inspect --format '{{range .Config.Env}}{{println .}}{{end}}' "$IMAGE")"
+    run -0 run_in_image sh -c 'cat /usr/local/etc/php-fpm.d/*.conf /usr/local/etc/php/conf.d/*.ini \
+        /usr/local/etc/php/server.d/*.ini 2>/dev/null | grep -o "[$]{PHP_[A-Z_]*[^}]*}" | sort -u'
+    assert_less_than 0 "${#lines[@]}" "Variables in the PHP files"
+
     while read -r entry; do
-        if [[ ! "$entry" =~ ^\$\{(PHP_[A-Z_]+):-(.*)\}$ ]]; then
-            printf 'No fallback in %s\n' "$entry" >&2
+        name="${entry:2}"
+        name="${name%%[:\}]*}"
+        has_fallback=false
+        if [[ "$entry" == *:-* ]]; then
+            has_fallback=true
+        fi
+        in_image=false
+        if grep -q "^${name}=" <<<"$environment"; then
+            in_image=true
+        fi
+        if [[ "$has_fallback" == "$in_image" ]]; then
+            printf '%s: fallback %s, image variable %s\n' "$entry" "$has_fallback" "$in_image" >&2
             return 1
         fi
-        fallback[${BASH_REMATCH[1]}]="${BASH_REMATCH[2]}"
     done <<<"$output"
-    # One NAME=value per line, the last one included
-    environment="$(docker image inspect --format '{{range .Config.Env}}{{println .}}{{end}}' "$IMAGE")"$'\n'
-    for name in "${!fallback[@]}"; do
-        assert_contains "$environment" "${name}=${fallback[$name]}"$'\n'
-    done
+}
+
+@test "applies PHP_MEMORY_LIMIT and PHP_DATE_TIMEZONE to commands and docker exec, and no other setting of the requests" {
+    local code='echo ini_get("memory_limit"), " ", ini_get("date.timezone"), " ", ini_get("post_max_size"), " ",
+        ini_get("disable_functions") === "" ? "none" : "set", "\n";'
+    local -a variables=(PHP_MEMORY_LIMIT=300M PHP_DATE_TIMEZONE=Europe/Madrid PHP_POST_MAX_SIZE=20M
+        PHP_DISABLE_FUNCTIONS=exec)
+
+    run -0 run_in_image php -r "$code"
+    assert_equal "256M UTC 8M none" "$output" "Without the variables and without the entrypoint"
+
+    run -0 run_container "${variables[@]}" -- php -r "$code"
+    assert_equal "300M Europe/Madrid 8M none" "$(grep -E -x '[0-9]+M [A-Za-z/]+ [0-9]+M [a-z]+' <<<"$output")" \
+        "Through the entrypoint"
+
+    # docker exec runs with the container environment and without the entrypoint
+    run -0 run_container "${variables[@]}" --entrypoint php -- -r "$code"
+    assert_equal "300M Europe/Madrid 8M none" "$output" "Without the entrypoint, as docker exec"
 }
 
 @test "stops PHP-FPM at startup with a pool variable that is not a valid value, and says which" {

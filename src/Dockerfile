@@ -311,45 +311,10 @@ LABEL io.github.yii2-extensions.build.type="${BUILD_TYPE}" \
 
 FROM php-env AS fpm-env
 
-# PHP settings of web requests (the PHP-FPM pool, php-fpm.d/zz-docker.conf) and the pool itself, shared by the apache
-# and fpm flavors; the command line reads the variant's ini file instead
-ENV PHP_MAX_EXECUTION_TIME=30 \
-    PHP_MAX_FILE_UPLOADS=20 \
-    PHP_MAX_INPUT_TIME=60 \
-    PHP_MAX_INPUT_VARS=1000 \
-    PHP_MEMORY_LIMIT=256M \
-    PHP_POST_MAX_SIZE=50M \
-    PHP_UPLOAD_MAX_FILESIZE=50M \
-    # PHP Error Configuration
-    PHP_DISPLAY_ERRORS=0 \
-    PHP_DISPLAY_STARTUP_ERRORS=0 \
-    PHP_ERROR_LOG=/proc/self/fd/2 \
-    PHP_ERROR_REPORTING="E_ALL & ~E_DEPRECATED" \
-    PHP_EXPOSE=0 \
-    PHP_LOG_ERRORS=1 \
-    # PHP Security Configuration
-    PHP_ALLOW_URL_FOPEN=0 \
-    PHP_ALLOW_URL_INCLUDE=0 \
-    PHP_DATE_TIMEZONE="UTC" \
-    PHP_DISABLE_FUNCTIONS="exec,passthru,shell_exec,system,proc_open,popen" \
-    # PHP Session Configuration
-    PHP_SESSION_HANDLER=files \
-    PHP_SESSION_PATH=/run/yii2/sessions \
-    # PHP-FPM Configuration
-    PHP_FPM_ACCESS_LOG=/dev/null \
-    PHP_FPM_CATCH_OUTPUT=yes \
-    PHP_FPM_IDLE_TIMEOUT="10s" \
-    PHP_FPM_LOG_LEVEL=warning \
-    PHP_FPM_MAX_CHILDREN=50 \
-    PHP_FPM_MAX_REQUESTS=500 \
-    PHP_FPM_MAX_SPARE=35 \
-    PHP_FPM_MIN_SPARE=5 \
-    PHP_FPM_PING_PATH=/fpm-ping \
-    PHP_FPM_PM=dynamic \
-    PHP_FPM_REQUEST_TIMEOUT=30 \
-    PHP_FPM_RLIMIT_FILES=131072 \
-    PHP_FPM_SLOWLOG_TIMEOUT="5s" \
-    PHP_FPM_START_SERVERS=5 \
+# The pages of the PHP-FPM pool (php-fpm.d/zz-docker.conf) shared by the apache and fpm flavors, which the health check
+# of fpm and the Apache routes read too; the pool's other variables and the PHP settings of web requests
+# (php/server.ini) carry their defaults in those files
+ENV PHP_FPM_PING_PATH=/fpm-ping \
     PHP_FPM_STATUS_PATH=/fpm-status
 
 #==============================================================================
@@ -407,7 +372,9 @@ ENV SERVICE_TYPE=apache-fpm \
 COPY src/etc/apache2/ /etc/apache2/
 COPY --from=apache-json /out/mod_yii2_log_json.so /usr/lib/apache2/modules/mod_yii2_log_json.so
 COPY src/etc/php-fpm.d/ /usr/local/etc/php-fpm.d/
+COPY src/etc/php/common.ini /usr/local/etc/php/conf.d/98-common.ini
 COPY src/etc/php/${BUILD_TYPE}.ini /usr/local/etc/php/conf.d/99-app.ini
+COPY src/etc/php/server.ini /usr/local/etc/php/server.d/
 COPY src/supervisor/supervisord.conf /etc/supervisor/
 COPY src/supervisor/conf.d/ /etc/supervisor/conf.d/
 
@@ -490,16 +457,16 @@ ARG PHP_VERSION
 # hadolint ignore=DL3067
 COPY --from=php-rootfs / /
 
-# Application directory and its public directory, relative to it; the seconds a request in flight gets on a stop; the
-# request log on standard error, because PHP-FPM, the main process here, points its own standard output to /dev/null
+# Application directory and its public directory, relative to it
 ENV APP_BASE_DIR=/app \
-    APP_PUBLIC_DIR=public \
-    PHP_FPM_ACCESS_LOG=/proc/self/fd/2 \
-    PHP_FPM_PROCESS_CONTROL_TIMEOUT=5
+    APP_PUBLIC_DIR=public
 
-# Layer 02: PHP-FPM pool (the apache flavor's, then the listener and stop timeout of this flavor) and PHP configuration
+# Layer 02: PHP-FPM pool (the apache flavor's, then the listener, request log and stop timeout of this flavor) and PHP
+# configuration (of every process, of the variant, then of the requests, in a directory only PHP-FPM scans)
 COPY src/etc/php-fpm.d/ src/flavor/fpm/php-fpm.d/ /usr/local/etc/php-fpm.d/
+COPY src/etc/php/common.ini /usr/local/etc/php/conf.d/98-common.ini
 COPY src/etc/php/${BUILD_TYPE}.ini /usr/local/etc/php/conf.d/99-app.ini
+COPY src/etc/php/server.ini /usr/local/etc/php/server.d/
 
 # Layer 03: Entrypoint with its library, healthcheck command, extension installer and yii2-home
 COPY src/script/common/ src/flavor/fpm/common/ /usr/local/lib/yii2-docker/common/
@@ -548,7 +515,8 @@ COPY --from=php-rootfs / /
 ENV APP_BASE_DIR=/app \
     APP_PUBLIC_DIR=public
 
-# Layer 02: PHP configuration
+# Layer 02: PHP configuration (of every process, then of the variant)
+COPY src/etc/php/common.ini /usr/local/etc/php/conf.d/98-common.ini
 COPY src/etc/php/${BUILD_TYPE}.ini /usr/local/etc/php/conf.d/99-app.ini
 
 # Layer 03: Entrypoint with its library, extension installer and yii2-home
@@ -604,10 +572,12 @@ ENV APP_BASE_DIR=/app \
     ROADRUNNER_GRACE_PERIOD=5 \
     ROADRUNNER_LOG_MODE=production
 
-# Layer 03: PHP configuration (the variant's, then the flavor's: PHP errors go to standard error, because standard
-# output of a worker is its protocol with RoadRunner) and the RoadRunner configuration of an application without one
+# Layer 03: PHP configuration (of every process and of the variant, then of the requests in a directory only the workers
+# scan, ending with the flavor's: PHP errors go to standard error, because standard output of a worker is its protocol
+# with RoadRunner) and the RoadRunner configuration of an application without one
+COPY src/etc/php/common.ini /usr/local/etc/php/conf.d/98-common.ini
 COPY src/etc/php/${BUILD_TYPE}.ini /usr/local/etc/php/conf.d/99-app.ini
-COPY src/flavor/road-runner/php/zz-road-runner.ini /usr/local/etc/php/conf.d/zz-road-runner.ini
+COPY src/etc/php/server.ini src/flavor/road-runner/php/zz-road-runner.ini /usr/local/etc/php/server.d/
 COPY src/flavor/road-runner/rr.yaml /etc/rr.yaml
 
 # Layer 04: Entrypoint with its library, healthcheck command, extension installer and yii2-home, then the script that
@@ -681,27 +651,11 @@ ENV APP_BASE_DIR=/app \
     FRANKENPHP_ADMIN_ADDRESS=off \
     FRANKENPHP_STOP_TIMEOUT=7
 
-# PHP settings of the requests FrankenPHP serves, with the names and defaults of the PHP-FPM pool of the apache and fpm
-# flavors (frankenphp.d/zz-frankenphp.ini reads them); the command line reads the variant's ini file alone
-ENV PHP_MAX_EXECUTION_TIME=30 \
-    PHP_MAX_FILE_UPLOADS=20 \
-    PHP_MAX_INPUT_TIME=60 \
-    PHP_MAX_INPUT_VARS=1000 \
-    PHP_MEMORY_LIMIT=256M \
-    PHP_POST_MAX_SIZE=50M \
-    PHP_UPLOAD_MAX_FILESIZE=50M \
-    PHP_DISPLAY_ERRORS=0 \
-    PHP_ERROR_REPORTING="E_ALL & ~E_DEPRECATED" \
-    PHP_EXPOSE=0 \
-    PHP_ALLOW_URL_FOPEN=0 \
-    PHP_ALLOW_URL_INCLUDE=0 \
-    PHP_DATE_TIMEZONE="UTC" \
-    PHP_DISABLE_FUNCTIONS="exec,passthru,shell_exec,system,proc_open,popen"
-
-# Layer 02: PHP configuration (the variant's, then the settings of the requests FrankenPHP serves, in a directory only
-# FrankenPHP scans) and the Caddyfile of an application without one
+# Layer 02: PHP configuration (of every process and of the variant, then the settings of the requests FrankenPHP serves,
+# in a directory only FrankenPHP scans) and the Caddyfile of an application without one
+COPY src/etc/php/common.ini /usr/local/etc/php/conf.d/98-common.ini
 COPY src/etc/php/${BUILD_TYPE}.ini /usr/local/etc/php/conf.d/99-app.ini
-COPY src/flavor/frankenphp/php/ /usr/local/etc/php/frankenphp.d/
+COPY src/etc/php/server.ini src/flavor/frankenphp/php/zz-frankenphp.ini /usr/local/etc/php/server.d/
 COPY src/flavor/frankenphp/Caddyfile /etc/frankenphp/Caddyfile
 
 # Layer 03: Entrypoint with its library, healthcheck command, extension installer and yii2-home, then the script that

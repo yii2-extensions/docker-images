@@ -292,9 +292,9 @@ of `fpm` and `road-runner`.
 | applies PHP_MEMORY_LIMIT to web requests                                                                               | [Configuration][], [PHP][]                                            | `apache`, `fpm`, `frankenphp` |
 | blocks the shell functions of PHP_DISABLE_FUNCTIONS in web requests, not in the CLI                                    | [PHP][]                                                               | `apache`, `fpm`, `frankenphp` |
 | applies a custom PHP_DISABLE_FUNCTIONS to web requests                                                                 | [PHP][]                                                               | `apache`, `fpm`, `frankenphp` |
-| keeps the default PHP_DISABLE_FUNCTIONS when the variable is removed from the container environment                    | [PHP][]                                                               | `apache`, `fpm`, `frankenphp` |
-| keeps serving with the defaults of the PHP-FPM pool variables when they are removed from the environment               | [PHP-FPM pool][], [PHP][]                                             | `apache`, `fpm`               |
-| falls back to the image's own default for every PHP-FPM pool variable                                                  | Intended; the defaults of [PHP-FPM pool][] and [PHP][] cannot drift   | `apache`, `fpm`               |
+| starts with the defaults of its PHP files when every PHP variable they read is removed from the environment            | [PHP][], [PHP-FPM pool][]                                             | all but `road-runner`         |
+| writes the default of each PHP variable once: a fallback in its file, or an image variable without one                 | Intended ([PHP][]); `PHP_FPM_ACCESS_LOG` has one per flavor           | all                           |
+| applies PHP_MEMORY_LIMIT and PHP_DATE_TIMEZONE to commands and docker exec, and no other setting of the requests       | [PHP][] (commands)                                                    | all                           |
 | stops PHP-FPM at startup with a pool variable that is not a valid value, and says which                                | [PHP-FPM pool][]                                                      | `apache`, `fpm`               |
 | starts PHP and PHP-FPM without startup warnings                                                                        | Intended; derived images get the same check ([Extending the image][]) | `apache`, `fpm`               |
 | includes Composer                                                                                                      | [Variants][]                                                          | all                           |
@@ -436,9 +436,10 @@ Every test of this file applies to the `road-runner` flavor only.
 | serves the files of public/ itself, and passes .php and .htaccess paths to the worker instead of their source | [RoadRunner][] (the image's configuration)                             |
 | loads the sockets extension, which the Composer packages of a RoadRunner worker require                       | [Flavors][], [RoadRunner][]                                            |
 | names its RoadRunner version in a label, the version of the rr it ships                                       | [Image labels][], [RoadRunner][]                                       |
-| runs the workers with OPcache and with PHP errors displayed on standard error, never on standard output       | [RoadRunner][] (workers)                                               |
+| runs the workers with OPcache and with PHP errors logged on standard error, never displayed                   | [RoadRunner][] (workers)                                               |
 | dev: applies PHP_XDEBUG_START_WITH_REQUEST and PHP_XDEBUG_CONNECT_TIMEOUT_MS to the workers and docker exec   | [Xdebug][], [RoadRunner][] (workers)                                   |
 | keeps serving when the application raises a PHP warning before its worker starts, and logs the warning        | [RoadRunner][] (workers)                                               |
+| reads the PHP settings of the requests in its workers, and keeps their errors on standard error, once         | [PHP][], [RoadRunner][] (workers)                                      |
 | writes a log line per request and the PHP errors of requests to standard error                                | [RoadRunner][] (logs)                                                  |
 | reports healthy to Docker once a worker is ready, asking RoadRunner's status plugin                           | [Health checks][], [RoadRunner][] (health check)                       |
 | reports healthy to Docker within three seconds of serving, because it probes every second while starting      | [Health checks][] (start interval)                                     |
@@ -448,7 +449,7 @@ Every test of this file applies to the `road-runner` flavor only.
 | stops at startup, and says why, when its workers cannot start                                                 | [RoadRunner][] (workers)                                               |
 | runs RoadRunner and its workers as www-data by default, and as any --user UID:GID                             | [Users and privileges][]                                               |
 | starts as root with --user root and runs RoadRunner and its workers as www-data                               | [Users and privileges][]                                               |
-| serves with a read-only root filesystem, writing nothing outside the application but /tmp                     | [Users and privileges][]                                               |
+| serves with a read-only root filesystem, writing nothing outside the application but /tmp and /run/yii2       | [Users and privileges][]                                               |
 | runs the workers of a public directory whose name starts with a hyphen                                        | [RoadRunner][] (configuration file)                                    |
 | uses the image's configuration without a .rr.yaml, listening where ROADRUNNER_HTTP_ADDRESS says               | [RoadRunner][] (configuration file)                                    |
 | uses the application's .rr.yaml, which reads the image's variables, and logs which file it uses               | [RoadRunner][] (configuration file)                                    |
@@ -496,8 +497,8 @@ Every test of this file applies to the `frankenphp` flavor only.
 | reports healthy to Docker within three seconds of serving, because it probes every second while starting      | [Health checks][], [FrankenPHP][] (health check)   |
 | answers the HEALTHCHECK_PATH it is given, and passes the path to the application for other clients            | [Health checks][], [FrankenPHP][] (health check)   |
 | fails the healthcheck, and says why, when FrankenPHP does not run                                             | [Health checks][], [FrankenPHP][] (health check)   |
-| runs FrankenPHP as www-data by default, and as any --user UID:GID                                             | [Users and privileges][]                           |
-| starts as root with --user root and runs FrankenPHP as www-data                                               | [Users and privileges][]                           |
+| runs FrankenPHP as www-data by default, and as any --user UID:GID, storing PHP sessions in /run/yii2/sessions | [Users and privileges][]                           |
+| starts as root with --user root and runs FrankenPHP as www-data, storing PHP sessions in /run/yii2/sessions   | [Users and privileges][]                           |
 | serves read-only as any user, logging no error, without capabilities and with no-new-privileges when not root | [Users and privileges][]                           |
 | keeps the FrankenPHP binary free of file capabilities                                                         | [Users and privileges][]                           |
 | uses the image's Caddyfile without one of the application, and says so                                        | [FrankenPHP][] (Caddyfile)                         |
@@ -506,7 +507,7 @@ Every test of this file applies to the `frankenphp` flavor only.
 | uses the Caddyfile FRANKENPHP_CADDYFILE names, and refuses to start when it names no file                     | [FrankenPHP][] (Caddyfile)                         |
 | ignores the variables of the upstream image that its Caddyfile does not read, and says what to set instead    | [FrankenPHP][] (Caddyfile)                         |
 | keeps the defaults of its variables when they are removed from the container environment                      | [FrankenPHP][] (Caddyfile)                         |
-| restores the defaults of the image environment, the values its Caddyfile and PHP settings read                | [FrankenPHP][] (Caddyfile)                         |
+| restores the defaults of the image environment, the values its Caddyfile reads                                | [FrankenPHP][] (Caddyfile)                         |
 | refuses an invalid port, mode, worker count, restart count, admin address, stop bound or HEALTHCHECK_PATH     | [Health checks][], [FrankenPHP][] (health check)   |
 | keeps Caddy's admin API off by default and serves it on a loopback address FRANKENPHP_ADMIN_ADDRESS names     | [FrankenPHP][] (admin API)                         |
 | runs the startup hooks of /etc/entrypoint.d without arguments before FrankenPHP starts                        | [Startup hooks][]                                  |

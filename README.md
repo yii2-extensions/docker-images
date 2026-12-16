@@ -427,9 +427,9 @@ Compressed size of the PHP 8.5 images:
 
 The most common settings are listed below. See the [configuration reference](docs/configuration.md) for every variable,
 its default, the flavors it applies to and the startup sequence. The `APACHE_*`, `SSL_*` and health endpoint rows
-configure Apache, in the `apache` flavor only. The `fpm` flavor reads the `PHP_*` variables too, and `ENABLE_FPM_STATUS`
-with another meaning (below), and the `frankenphp` flavor most `PHP_*` variables; the `cli` and `road-runner` flavors
-read neither (the command line reads the variant's `php.ini` settings). The `ROADRUNNER_*` rows apply to the
+configure Apache, in the `apache` flavor only. The `PHP_*` variables apply to the requests of every server (PHP-FPM,
+FrankenPHP, the RoadRunner workers); commands, and so the `cli` flavor, read `PHP_MEMORY_LIMIT` and `PHP_DATE_TIMEZONE`
+only. The `fpm` flavor reads `ENABLE_FPM_STATUS` with another meaning (below). The `ROADRUNNER_*` rows apply to the
 `road-runner` flavor only, the `FRANKENPHP_*` rows to the `frankenphp` flavor only.
 
 | Variable                    | Default                                          | Description                                                                                                             |
@@ -449,7 +449,7 @@ read neither (the command line reads the variant's `php.ini` settings). The `ROA
 | `WAIT_FOR_SERVICES`         | `false`                                          | Wait for the `DB_*_HOST` services before starting.                                                                      |
 | `ENABLE_HEALTH_ENDPOINT`    | `true`                                           | Serve the public health endpoint at `HEALTHCHECK_PATH`.                                                                 |
 | `ENABLE_FPM_STATUS`         | `false`                                          | `apache`: serve the PHP-FPM status and ping pages to loopback only. `fpm`: enable the status page.                      |
-| `PHP_MEMORY_LIMIT`          | `256M`                                           | PHP memory limit; every `PHP_*` setting is listed in the docs.                                                          |
+| `PHP_MEMORY_LIMIT`          | `256M`                                           | PHP memory limit of requests and commands; every `PHP_*` setting is listed in the docs.                                 |
 | `ROADRUNNER_HTTP_ADDRESS`   | `0.0.0.0:8080`                                   | Address of RoadRunner's HTTP server, which the configuration file reads.                                                |
 | `ROADRUNNER_STATUS_ADDRESS` | `127.0.0.1:2114`                                 | Address of RoadRunner's status plugin, which the configuration file reads and the health check asks.                    |
 | `ROADRUNNER_CONFIG`         | unset                                            | RoadRunner configuration file instead of `.rr.yaml` in `APP_BASE_DIR`, absolute or relative to it.                      |
@@ -680,11 +680,22 @@ Version 3 contains breaking changes. Review each item before switching tags.
 - **`composer`, `npm` and `npx` give a user that cannot write its home a private one.** It is `/run/yii2/home/<uid>`
   (see [Users and privileges](docs/configuration.md#users-and-privileges)); `/var/www/.npm` is gone, so a volume mounted
   there no longer holds npm's cache, and the `-e COMPOSER_HOME=...` of earlier examples is no longer needed.
+- **One source for the PHP settings.** The `PHP_*` variables are read from `server.ini`, which PHP-FPM, FrankenPHP and
+  the RoadRunner workers load, and no longer appear in `docker inspect`; their defaults are unchanged and listed in the
+  [configuration reference](docs/configuration.md#php). PHP-FPM no longer locks them with `php_admin_value`: the
+  application may change `memory_limit` and `max_execution_time` with `ini_set()`, and a `.user.ini` may change the
+  per-directory settings. Commands read `PHP_MEMORY_LIMIT` and `PHP_DATE_TIMEZONE`, so their memory limit becomes `256M`
+  (was PHP's `128M`). RoadRunner workers get the settings of web requests (`max_input_vars` 1000, the six disabled shell
+  functions, sessions in `/run/yii2/sessions`); `frankenphp` gains `PHP_DISPLAY_STARTUP_ERRORS`, `PHP_ERROR_LOG`,
+  `PHP_LOG_ERRORS` and the session variables. `road-runner` and `frankenphp` with a read-only root filesystem need
+  `--tmpfs /run/yii2:mode=1777`. An empty value is passed to PHP as it is; only an unset one takes the default. The
+  command line of `road-runner` no longer forces `display_errors = stderr`, and its workers log their errors
+  (`PHP_LOG_ERRORS`) instead of displaying them there.
 - **Earlier bake target names removed.** `image-<php>-<variant>` and `digest-<php>-<variant>` are gone; build the
   `apache` images with `image-apache-<php>-<variant>`.
 
 The `prod` images, the flavors, the tag scheme, the `build.type` labels (now `prod` or `dev`) and every environment
-variable keep their names and behavior, but the default of `PHP_FPM_ACCESS_LOG` in `apache`.
+variable keep their names, but the default of `PHP_FPM_ACCESS_LOG` in `apache` and the PHP settings above.
 
 ## Upgrading from v1
 

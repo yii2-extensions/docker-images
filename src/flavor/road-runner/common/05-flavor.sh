@@ -15,9 +15,9 @@ readonly YII2_FLAVOR=road-runner
 readonly APP_DEFAULT_BASE_DIR=/app
 readonly APP_DEFAULT_PUBLIC_DIR=public
 
-# Runtime state under /run/yii2 (20-runtime.sh): none, RoadRunner talks to its workers through pipes and the PHP
-# workers keep their state in /tmp
-readonly YII2_RUN_SUBDIRS=()
+# Runtime state under /run/yii2 (20-runtime.sh): the PHP sessions of server.ini; RoadRunner talks to its workers
+# through pipes and the PHP workers keep their other state in /tmp
+readonly YII2_RUN_SUBDIRS=(sessions)
 
 # What the entrypoint logs about the running user, in root mode and otherwise
 readonly YII2_ROOT_MODE_MESSAGE="initializing as root, RoadRunner and its PHP workers run as www-data"
