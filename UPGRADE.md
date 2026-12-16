@@ -6,8 +6,9 @@ Each section lists the incompatibilities of one major version and the action to 
 
 Version 3 contains breaking changes. Review each item before switching tags.
 
-- **No `full` variant.** Its `-full` tags are no longer published and are removed from the registry. Use `dev` and add
-  the extensions your tests need in a derived image (see [Optional extensions](docs/extensions.md#optional-extensions)):
+- **No `full` variant.** Its `-full` tags are no longer published: the rolling `<php>-debian-full` tags are removed from
+  the registry, and the frozen `-full-vX.Y.Z` tags of earlier releases stay. Use `dev` and add the extensions your tests
+  need in a derived image (see [Optional extensions](docs/extensions.md#optional-extensions)):
 
   ```dockerfile
   FROM ghcr.io/yii2-extensions/apache:8.5-debian-dev
