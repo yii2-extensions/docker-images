@@ -10,6 +10,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - feat!: drop the `full` variant; `dev` is `prod` plus Xdebug and Node.js, other extensions are optional through `install-extensions`.
 - feat!: add Xdebug variables and FPM pool fallbacks, load `sockets` in every flavor, give any `--user` a home; drop `uploads` and the alias targets.
 - feat!: read every `PHP_*` setting from one `server.ini` loaded by PHP-FPM, FrankenPHP and RoadRunner workers; commands read memory and timezone.
+- refactor: copy the files every flavor shares as one layer, four layers fewer per image; move repeated script and test helpers into one place.
 
 ## v2.10.0 December 15, 2026
 

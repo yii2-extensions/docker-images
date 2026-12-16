@@ -18,11 +18,6 @@ readonly FPM_MAX_PING_PATH_LENGTH=1024
 # Entry points of the flavor, called by the entrypoint in this order
 #------------------------------------------------------------------------------
 
-# Prepares the environment before anything is logged: nothing, the pool and server.ini hold the defaults.
-flavor_environment() {
-    :
-}
-
 # Checks the PHP-FPM settings the image depends on, after the application directories exist.
 flavor_configure() {
     log INFO "Configuring PHP-FPM..."
