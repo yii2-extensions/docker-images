@@ -42,7 +42,6 @@ composer_install() {
 
     # Root: give www-data write access (opt-out; enabled by default). -P never follows links inside the application.
     # Other users cannot change ownership; they need write access to the application directory already.
-    local home=/var/www
     if is_root; then
         if [[ "${FIX_PERMS:-true}" == "true" ]] && path_is_canonical "$app"; then
             chown -R -P www-data:www-data "$app"
@@ -54,12 +53,6 @@ composer_install() {
             app_directory_remedy
             fail_or_continue FAIL_ON_COMPOSER_ERROR false "Composer install skipped"
             return 0
-        fi
-        # An arbitrary UID cannot write the image's Composer home; use a private one in the temporary directory
-        if [[ ! -w /var/www/.composer || ! -w /var/www/.npm ]]; then
-            home="${TMPDIR:-/tmp}/yii2-home-$(id -u)"
-            mkdir -p "${home}/.composer/cache" "${home}/.npm"
-            log DEBUG "Using Composer home ${home}/.composer"
         fi
     fi
 
@@ -75,12 +68,7 @@ composer_install() {
     local result=0
     (
         cd "$app" || exit 1
-        run_as_app_user env \
-            HOME="$home" \
-            COMPOSER_HOME="${home}/.composer" \
-            COMPOSER_CACHE_DIR="${home}/.composer/cache" \
-            npm_config_cache="${home}/.npm" \
-            composer install "${flags[@]}"
+        run_as_app_user composer install "${flags[@]}"
     ) || result=$?
 
     if [[ $result -ne 0 ]]; then

@@ -10,7 +10,7 @@ load helpers
 variant_extensions() {
     local -a every dev extensions
     local extension
-    read -r -a every <<<"${PHP_EXTENSIONS-apcu bcmath gd imagick intl opcache pcntl pdo_mysql pdo_pgsql redis zip}"
+    read -r -a every <<<"${PHP_EXTENSIONS-apcu bcmath gd imagick intl opcache pcntl pdo_mysql pdo_pgsql redis sockets zip}"
     read -r -a dev <<<"${PHP_EXTENSIONS_DEV-xdebug}"
     extensions=("${every[@]}")
     if [[ "$IMAGE_VARIANT" == dev ]]; then
@@ -110,6 +110,36 @@ variant_extensions() {
         and .ini["opcache.revalidate_freq"] == "0" and .ini["opcache.jit"] == "0"'
 }
 
+@test "dev: applies PHP_XDEBUG_START_WITH_REQUEST and PHP_XDEBUG_CONNECT_TIMEOUT_MS to commands, Xdebug's defaults when unset" {
+    only_with_xdebug
+    local code='echo ini_get("xdebug.start_with_request"), " ", ini_get("xdebug.connect_timeout_ms"), "\n";'
+
+    run -0 run_in_image php -r "$code"
+    assert_equal "default 200" "$output" "Without the variables and without the entrypoint"
+
+    run -0 run_container PHP_XDEBUG_START_WITH_REQUEST=yes PHP_XDEBUG_CONNECT_TIMEOUT_MS=50 -- php -r "$code"
+    assert_equal "yes 50" "$(grep -E -x '[a-z]+ [0-9]+' <<<"$output")" "With the variables, through the entrypoint"
+}
+
+@test "dev: applies PHP_XDEBUG_START_WITH_REQUEST and PHP_XDEBUG_CONNECT_TIMEOUT_MS to web requests and docker exec" {
+    only_for_flavors apache fpm frankenphp
+    only_with_xdebug
+    start_app PHP_XDEBUG_START_WITH_REQUEST=trigger PHP_XDEBUG_CONNECT_TIMEOUT_MS=50
+
+    assert_json "$(http_get /site/index)" '.ini["xdebug.start_with_request"] == "trigger"
+        and .ini["xdebug.connect_timeout_ms"] == "50"'
+    run -0 docker exec "$APP" php -r 'echo ini_get("xdebug.start_with_request"), " ", ini_get("xdebug.connect_timeout_ms");'
+    assert_equal "trigger 50" "$output" "docker exec"
+}
+
+@test "accepts the Xdebug variables without a startup warning, also where Xdebug is not loaded" {
+    run -0 run_container PHP_XDEBUG_START_WITH_REQUEST=yes PHP_XDEBUG_CONNECT_TIMEOUT_MS=50 \
+        -- php -d display_startup_errors=1 -d error_reporting=-1 -r 'echo "xdebug-variables-ok\n";'
+
+    assert_contains "$output" "xdebug-variables-ok"
+    assert_not_contains "$output" "Warning"
+}
+
 @test "reads and writes PNG, JPEG, WebP and GIF with Imagick, and ships without Ghostscript" {
     if ! variant_extensions | grep -qx imagick; then
         skip "imagick is not part of this build"
@@ -200,6 +230,52 @@ variant_extensions() {
 
     assert_json "$(http_get /site/index)" '.shell_functions_available == {exec: false, passthru: false,
         shell_exec: false, system: false, proc_open: false, popen: false}'
+}
+
+@test "keeps serving with the defaults of the PHP-FPM pool variables when they are removed from the environment" {
+    only_for_flavors apache fpm
+    local -a removed=()
+    local name
+
+    run -0 run_in_image sh -c 'cat /usr/local/etc/php-fpm.d/*.conf | grep -o "[$]{PHP_[A-Z_]*" | sort -u'
+    for name in ${output//\$\{/}; do
+        unset "$name"
+        removed+=(--env "$name")
+    done
+    start_app "${removed[@]}"
+
+    assert_json "$(http_get /site/index)" '.fixture == "ok" and .ini.memory_limit == "256M"'
+}
+
+@test "falls back to the image's own default for every PHP-FPM pool variable" {
+    only_for_flavors apache fpm
+    local -A fallback=()
+    local entry name environment
+
+    run -0 run_in_image sh -c 'cat /usr/local/etc/php-fpm.d/*.conf | grep -o "[$]{PHP_[A-Z_]*[^}]*}"'
+    # The pool files load in name order, so a later fallback of the same variable is the one PHP-FPM uses
+    while read -r entry; do
+        if [[ ! "$entry" =~ ^\$\{(PHP_[A-Z_]+):-(.*)\}$ ]]; then
+            printf 'No fallback in %s\n' "$entry" >&2
+            return 1
+        fi
+        fallback[${BASH_REMATCH[1]}]="${BASH_REMATCH[2]}"
+    done <<<"$output"
+    # One NAME=value per line, the last one included
+    environment="$(docker image inspect --format '{{range .Config.Env}}{{println .}}{{end}}' "$IMAGE")"$'\n'
+    for name in "${!fallback[@]}"; do
+        assert_contains "$environment" "${name}=${fallback[$name]}"$'\n'
+    done
+}
+
+@test "stops PHP-FPM at startup with a pool variable that is not a valid value, and says which" {
+    only_for_flavors apache fpm
+
+    run ! run_container PHP_FPM_MAX_CHILDREN=many -- php-fpm --test
+    assert_contains "$output" "unable to parse value for entry 'pm.max_children'"
+
+    run ! run_container PHP_FPM_PM=sometimes -- php-fpm --test
+    assert_contains "$output" "invalid process manager"
 }
 
 @test "starts PHP and PHP-FPM without startup warnings" {

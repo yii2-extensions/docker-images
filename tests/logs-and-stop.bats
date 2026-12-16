@@ -32,6 +32,24 @@ setup() {
     assert_not_contains "$(container_stdout)" '"url":"/__health"'
 }
 
+@test "discards the request log of PHP-FPM by default, and writes it to standard error with PHP_FPM_ACCESS_LOG" {
+    start_app
+    http_get '/site/index?request=fpm-default' >/dev/null
+    wait_for_access_log /site/index >/dev/null
+    assert_not_contains "$(docker logs "$APP" 2>&1 >/dev/null)" 'request=fpm-default'
+
+    start_app PHP_FPM_ACCESS_LOG=/proc/self/fd/2
+    http_get '/site/index?request=fpm-stderr' >/dev/null
+    local deadline=$((SECONDS + 10))
+    until docker logs "$APP" 2>&1 >/dev/null | grep -qF 'request=fpm-stderr" 200'; do
+        if ((SECONDS >= deadline)); then
+            printf 'No PHP-FPM request log line on standard error.\n' >&2
+            return 1
+        fi
+        sleep 0.25
+    done
+}
+
 @test "writes no log files inside the container, even as root" {
     # Root mode is the one where Apache could write to /var/log/apache2
     start_container --user root

@@ -81,6 +81,8 @@ while (($request = $worker->waitRequest()) !== null) {
                 'opcache.enable_cli' => ini_get('opcache.enable_cli'),
                 'opcache.jit' => ini_get('opcache.jit'),
                 'opcache.validate_timestamps' => ini_get('opcache.validate_timestamps'),
+                'xdebug.connect_timeout_ms' => ini_get('xdebug.connect_timeout_ms'),
+                'xdebug.start_with_request' => ini_get('xdebug.start_with_request'),
             ],
             'opcache' => function_exists('opcache_get_status') && opcache_get_status(false) !== false,
             'sockets' => extension_loaded('sockets'),

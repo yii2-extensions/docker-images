@@ -84,8 +84,8 @@ With Compose, add `APACHE_DOCUMENT_ROOT: /var/www/app/public` to the service env
 writable. Advanced templates similarly need the correct `frontend/web` or `backend/web` and their own runtime paths.
 
 Images from `v2.6.0` accept `APP_PUBLIC_DIR=public` instead of `APACHE_DOCUMENT_ROOT`: it sets the document root and the
-entrypoint also creates `public/assets` and `public/uploads`. `APP_BASE_DIR` moves the whole application, for example to
-`/app`; see the [application directory](configuration.md#application-directory). See the
+entrypoint also creates `public/assets`. `APP_BASE_DIR` moves the whole application, for example to `/app`; see the
+[application directory](configuration.md#application-directory). See the
 [Yii installation guide](https://yii2-framework.github.io/docs/guide/start-installation/) for application creation; keep
 that separate from pulling a runtime image.
 
@@ -95,9 +95,9 @@ Use the [README quick start](../README.md#quick-start) for `docker run` or Compo
 [nginx](../README.md#php-fpm-behind-nginx), [RoadRunner](../README.md#roadrunner), [FrankenPHP](../README.md#frankenphp)
 and [command line](../README.md#console-commands-and-queue-workers) sections for the `fpm`, `road-runner`, `frankenphp`
 and `cli` flavors. On Linux, run as your host UID:GID and grant that user access to the mounted project. The entrypoint
-creates `runtime/` and the `assets/` and `uploads/` directories of the public directory (`web/` in `apache`, `public/`
-in the other flavors); Composer also needs write access when it installs dependencies. Avoid root startup on a developer
-checkout: its Composer permission repair can recursively change project ownership.
+creates `runtime/` and the `assets/` directory of the public directory (`web/` in `apache`, `public/` in the other
+flavors), and the directories of `CUSTOM_DIRECTORIES`; Composer also needs write access when it installs dependencies.
+Avoid root startup on a developer checkout: its Composer permission repair can recursively change project ownership.
 
 An arbitrary UID has a temporary Composer home during automatic installation. For a manual Composer command, set a
 writable cache explicitly as shown in [usage examples](examples.md#composer-and-console-commands).

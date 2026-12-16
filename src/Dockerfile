@@ -17,8 +17,7 @@
 #                                                 FrankenPHP image, whose binary is linked against its thread-safe PHP
 #   ext-base -> ext-prod -> ext-dev               packages, the extensions of every variant, then those of dev and
 #                                                 Node.js; shared by the flavors built on the same upstream image
-#   php-rootfs                                    fpm and cli root filesystem: toolchain purged, result verified
-#   road-runner-rootfs                            the same plus the sockets extension, for the road-runner flavor
+#   php-rootfs                                    fpm, cli and road-runner root filesystem: toolchain purged, verified
 #   apache-packages                               Apache and supervisord on top of the extensions
 #   apache-json                                   native JSON log module, compiled against that Apache
 #   apache-rootfs                                 apache root filesystem: toolchain and Apache SDK purged, verified
@@ -27,9 +26,9 @@
 #   apache, fpm, cli, road-runner, frankenphp     the root filesystem as one layer, then small configuration layers
 #   final                                         default target of a plain docker build: the apache image
 #
-# The fpm and cli images copy the same root filesystem stage, so when they are built together their first layer is
-# the same blob, which a host running both stores and pulls once. The road-runner image has its own, because it adds
-# the sockets extension, and so has the frankenphp image, built on another upstream image.
+# The fpm, cli and road-runner images copy the same root filesystem stage, so when they are built together their first
+# layer is the same blob, which a host running two of them stores and pulls once. The frankenphp image has its own,
+# built on another upstream image.
 #
 # Reproducible layers: two builds of the same sources and upstream images give the same layers, so a registry stores
 # and a host pulls only the layers whose content changed. docker-bake.hcl passes the constant SOURCE_DATE_EPOCH, which
@@ -44,7 +43,7 @@ ARG PHP_VERSION=8.5
 ARG PHP_BASE_TAG=${PHP_VERSION}
 
 # Extension lists, overridable per PHP version from docker-bake.hcl: those of every variant, and those dev adds
-ARG PHP_EXTENSIONS="@composer apcu bcmath gd imagick intl opcache pcntl pdo_mysql pdo_pgsql redis zip"
+ARG PHP_EXTENSIONS="@composer apcu bcmath gd imagick intl opcache pcntl pdo_mysql pdo_pgsql redis sockets zip"
 ARG PHP_EXTENSIONS_DEV="xdebug"
 
 # Upstream image of the extension stages: php (the PHP-FPM image) or frankenphp (the FrankenPHP image, which the
@@ -148,14 +147,14 @@ RUN ln -s ../lib/node_modules/npm/bin/npm-cli.js /usr/local/bin/npm \
     && ln -s ../lib/node_modules/npm/bin/npx-cli.js /usr/local/bin/npx
 
 #==============================================================================
-# Root filesystem of the fpm and cli flavors
+# Root filesystem of the fpm, cli and road-runner flavors
 #==============================================================================
 FROM ext-${BUILD_TYPE} AS php-rootfs
 
 ARG BUILD_TYPE
 ARG DEBIAN_FRONTEND=noninteractive
 
-# Layer 07: tini, the init process the cli flavor runs its command under (signals, orphaned processes)
+# Layer 07: tini, the init process the cli and road-runner flavors run their process under (signals, orphaned processes)
 RUN apt-get update && apt-get install -y --no-install-recommends tini \
     && apt-get clean \
     && rm -rf /var/lib/apt/lists/*
@@ -175,42 +174,14 @@ RUN --mount=type=bind,source=src/script/rootfs.sh,target=/mnt/rootfs \
 # /run/yii2 holds the runtime state; the entrypoint creates its content at every start for the running user, so it is
 # world-writable with the sticky bit (like /tmp) instead of belonging to one user. /etc/entrypoint.d belongs to root
 # and ships empty for the startup hooks of derived images; /app is the default APP_BASE_DIR.
-RUN install -d -o www-data -g www-data /var/www/.composer /var/www/.composer/cache /var/www/.npm /app \
+# composer, npm and npx (dev) are linked in /usr/local/sbin, first in PATH, to yii2-home, which gives a user who
+# cannot write its home a private one under /run/yii2/home before it runs the tool.
+RUN install -d -o www-data -g www-data /var/www/.composer /var/www/.composer/cache /app \
     && install -d -m 1777 /run/yii2 \
-    && install -d -m 0755 /etc/entrypoint.d
-
-#==============================================================================
-# Root filesystem of the road-runner flavor: the steps of php-rootfs, with the sockets extension built first
-#==============================================================================
-FROM ext-${BUILD_TYPE} AS road-runner-rootfs
-
-ARG BUILD_TYPE
-ARG DEBIAN_FRONTEND=noninteractive
-ARG SOURCE_DATE_EPOCH
-
-# Layer 07: sockets, which the Composer packages of a RoadRunner worker require (roadrunner/goridge and
-# roadrunner/worker); built here only, so the other flavors do not load it
-RUN install-php-extensions sockets
-
-# Layer 08: tini, the init process RoadRunner and the commands run under (signals, orphaned processes)
-RUN apt-get update && apt-get install -y --no-install-recommends tini \
-    && apt-get clean \
-    && rm -rf /var/lib/apt/lists/*
-
-# Layer 09: Remove the compiler toolchain and PHP sources, and record the upstream PHP source
-RUN --mount=type=bind,source=src/script/rootfs.sh,target=/mnt/rootfs \
-    --mount=type=bind,source=src/script/install-extensions.sh,target=/mnt/install-extensions \
-    bash /mnt/rootfs purge
-
-# Layer 10: Integrity gate, fails the build when the purge broke a binary, an extension or PHP itself
-RUN --mount=type=bind,source=src/script/rootfs.sh,target=/mnt/rootfs \
-    --mount=type=bind,source=src/script/install-extensions.sh,target=/mnt/install-extensions \
-    bash /mnt/rootfs verify
-
-# Layer 11: Directories, as in php-rootfs
-RUN install -d -o www-data -g www-data /var/www/.composer /var/www/.composer/cache /var/www/.npm /app \
-    && install -d -m 1777 /run/yii2 \
-    && install -d -m 0755 /etc/entrypoint.d
+    && install -d -m 0755 /etc/entrypoint.d \
+    && for tool in composer npm npx; do \
+        if [ -e "/usr/local/bin/${tool}" ]; then ln -s ../lib/yii2-docker/yii2-home "/usr/local/sbin/${tool}"; fi; \
+    done
 
 #==============================================================================
 # Root filesystem of the apache flavor
@@ -296,9 +267,12 @@ RUN if [ ! -x /usr/local/bin/frankenphp ]; then \
     && rm -rf /app/public /config /data /etc/frankenphp/Caddyfile
 
 # Layer 11: Directories, as in php-rootfs
-RUN install -d -o www-data -g www-data /var/www/.composer /var/www/.composer/cache /var/www/.npm /app \
+RUN install -d -o www-data -g www-data /var/www/.composer /var/www/.composer/cache /app \
     && install -d -m 1777 /run/yii2 \
-    && install -d -m 0755 /etc/entrypoint.d
+    && install -d -m 0755 /etc/entrypoint.d \
+    && for tool in composer npm npx; do \
+        if [ -e "/usr/local/bin/${tool}" ]; then ln -s ../lib/yii2-docker/yii2-home "/usr/local/sbin/${tool}"; fi; \
+    done
 
 #==============================================================================
 # Environment and labels shared by the flavors (no layer: each flavor starts from one of these, then copies its root
@@ -362,7 +336,7 @@ ENV PHP_MAX_EXECUTION_TIME=30 \
     PHP_SESSION_HANDLER=files \
     PHP_SESSION_PATH=/run/yii2/sessions \
     # PHP-FPM Configuration
-    PHP_FPM_ACCESS_LOG=/proc/self/fd/1 \
+    PHP_FPM_ACCESS_LOG=/dev/null \
     PHP_FPM_CATCH_OUTPUT=yes \
     PHP_FPM_IDLE_TIMEOUT="10s" \
     PHP_FPM_LOG_LEVEL=warning \
@@ -437,11 +411,13 @@ COPY src/etc/php/${BUILD_TYPE}.ini /usr/local/etc/php/conf.d/99-app.ini
 COPY src/supervisor/supervisord.conf /etc/supervisor/
 COPY src/supervisor/conf.d/ /etc/supervisor/conf.d/
 
-# Layer 03: Entrypoint with its library, health script, PHP-FPM runner, healthcheck command and extension installer
+# Layer 03: Entrypoint with its library, health script, PHP-FPM runner, healthcheck command, extension installer and
+# yii2-home
 COPY src/script/common/ src/flavor/apache/common/ /usr/local/lib/yii2-docker/common/
 COPY src/script/health/ /usr/local/lib/yii2-docker/health/
 COPY --chmod=0755 src/script/php-fpm.sh /usr/local/lib/yii2-docker/yii2-php-fpm
 COPY --chmod=0755 src/script/entrypoint.sh /usr/local/bin/entrypoint
+COPY --chmod=0755 src/script/home.sh /usr/local/lib/yii2-docker/yii2-home
 COPY --chmod=0755 src/script/healthcheck.sh /usr/local/bin/healthcheck
 COPY --chmod=0755 src/script/install-extensions.sh /usr/local/bin/install-extensions
 
@@ -449,9 +425,13 @@ COPY --chmod=0755 src/script/install-extensions.sh /usr/local/bin/install-extens
 # /run/yii2 holds the runtime state; the entrypoint creates its content at every start for the running user, so it is
 # world-writable with the sticky bit (like /tmp) instead of belonging to one user. Everything under /etc stays root's,
 # including /etc/entrypoint.d, which ships empty for the startup hooks of derived images.
-RUN install -d -o www-data -g www-data /var/www/.composer /var/www/.composer/cache /var/www/.npm /var/www/app \
+# composer, npm and npx (dev) are linked to yii2-home, as in php-rootfs.
+RUN install -d -o www-data -g www-data /var/www/.composer /var/www/.composer/cache /var/www/app \
     && install -d -m 1777 /run/yii2 \
     && install -d -m 0755 /etc/entrypoint.d \
+    && for tool in composer npm npx; do \
+        if [ -e "/usr/local/bin/${tool}" ]; then ln -s ../lib/yii2-docker/yii2-home "/usr/local/sbin/${tool}"; fi; \
+    done \
     && chown -R root:root /etc/apache2 \
     && chmod 0755 /etc/apache2/ssl \
     && rm -rf /var/cache/apache2 /var/lib/php /var/lock/apache2 /var/run/apache2 \
@@ -521,9 +501,10 @@ ENV APP_BASE_DIR=/app \
 COPY src/etc/php-fpm.d/ src/flavor/fpm/php-fpm.d/ /usr/local/etc/php-fpm.d/
 COPY src/etc/php/${BUILD_TYPE}.ini /usr/local/etc/php/conf.d/99-app.ini
 
-# Layer 03: Entrypoint with its library, healthcheck command and extension installer
+# Layer 03: Entrypoint with its library, healthcheck command, extension installer and yii2-home
 COPY src/script/common/ src/flavor/fpm/common/ /usr/local/lib/yii2-docker/common/
 COPY --chmod=0755 src/script/entrypoint.sh /usr/local/bin/entrypoint
+COPY --chmod=0755 src/script/home.sh /usr/local/lib/yii2-docker/yii2-home
 COPY --chmod=0755 src/flavor/fpm/healthcheck.php /usr/local/bin/healthcheck
 COPY --chmod=0755 src/script/install-extensions.sh /usr/local/bin/install-extensions
 
@@ -570,9 +551,10 @@ ENV APP_BASE_DIR=/app \
 # Layer 02: PHP configuration
 COPY src/etc/php/${BUILD_TYPE}.ini /usr/local/etc/php/conf.d/99-app.ini
 
-# Layer 03: Entrypoint with its library and extension installer
+# Layer 03: Entrypoint with its library, extension installer and yii2-home
 COPY src/script/common/ src/flavor/cli/common/ /usr/local/lib/yii2-docker/common/
 COPY --chmod=0755 src/script/entrypoint.sh /usr/local/bin/entrypoint
+COPY --chmod=0755 src/script/home.sh /usr/local/lib/yii2-docker/yii2-home
 COPY --chmod=0755 src/script/install-extensions.sh /usr/local/bin/install-extensions
 
 LABEL io.github.yii2-extensions.flavor="cli" \
@@ -603,9 +585,9 @@ ARG BUILD_TYPE
 ARG PHP_VERSION
 ARG ROADRUNNER_VERSION
 
-# Layer 01: Root filesystem as one layer, the fpm and cli root filesystem plus the sockets extension
+# Layer 01: Root filesystem as one layer, the same as the fpm and cli flavors'
 # hadolint ignore=DL3067
-COPY --from=road-runner-rootfs / /
+COPY --from=php-rootfs / /
 
 # Layer 02: RoadRunner, its own layer so that a RoadRunner update leaves the root filesystem layer as it is
 COPY --from=roadrunner /usr/bin/rr /usr/local/bin/rr
@@ -628,10 +610,11 @@ COPY src/etc/php/${BUILD_TYPE}.ini /usr/local/etc/php/conf.d/99-app.ini
 COPY src/flavor/road-runner/php/zz-road-runner.ini /usr/local/etc/php/conf.d/zz-road-runner.ini
 COPY src/flavor/road-runner/rr.yaml /etc/rr.yaml
 
-# Layer 04: Entrypoint with its library, healthcheck command and extension installer, then the script that runs
-# RoadRunner and bounds its stop (ROADRUNNER_STOP_TIMEOUT, which defaults to ROADRUNNER_GRACE_PERIOD plus two)
+# Layer 04: Entrypoint with its library, healthcheck command, extension installer and yii2-home, then the script that
+# runs RoadRunner and bounds its stop (ROADRUNNER_STOP_TIMEOUT, which defaults to ROADRUNNER_GRACE_PERIOD plus two)
 COPY src/script/common/ src/flavor/road-runner/common/ /usr/local/lib/yii2-docker/common/
 COPY --chmod=0755 src/script/entrypoint.sh /usr/local/bin/entrypoint
+COPY --chmod=0755 src/script/home.sh /usr/local/lib/yii2-docker/yii2-home
 COPY --chmod=0755 src/flavor/road-runner/healthcheck.php /usr/local/bin/healthcheck
 COPY --chmod=0755 src/script/install-extensions.sh /usr/local/bin/install-extensions
 COPY --chmod=0755 src/flavor/road-runner/roadrunner.sh /usr/local/lib/yii2-docker/yii2-roadrunner
@@ -721,10 +704,11 @@ COPY src/etc/php/${BUILD_TYPE}.ini /usr/local/etc/php/conf.d/99-app.ini
 COPY src/flavor/frankenphp/php/ /usr/local/etc/php/frankenphp.d/
 COPY src/flavor/frankenphp/Caddyfile /etc/frankenphp/Caddyfile
 
-# Layer 03: Entrypoint with its library, healthcheck command and extension installer, then the script that runs
-# FrankenPHP and bounds its stop (FRANKENPHP_STOP_TIMEOUT)
+# Layer 03: Entrypoint with its library, healthcheck command, extension installer and yii2-home, then the script that
+# runs FrankenPHP and bounds its stop (FRANKENPHP_STOP_TIMEOUT)
 COPY src/script/common/ src/flavor/frankenphp/common/ /usr/local/lib/yii2-docker/common/
 COPY --chmod=0755 src/script/entrypoint.sh /usr/local/bin/entrypoint
+COPY --chmod=0755 src/script/home.sh /usr/local/lib/yii2-docker/yii2-home
 COPY --chmod=0755 src/flavor/frankenphp/healthcheck.php /usr/local/bin/healthcheck
 COPY --chmod=0755 src/script/install-extensions.sh /usr/local/bin/install-extensions
 COPY --chmod=0755 src/flavor/frankenphp/frankenphp.sh /usr/local/lib/yii2-docker/yii2-frankenphp

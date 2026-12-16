@@ -139,6 +139,8 @@ runtime_prepare() {
             install -d -m 0700 -o root -g root "${YII2_RUN_DIR}/ssl"
         fi
         install -d -m 0700 -o www-data -g www-data "${YII2_RUN_DIR}/sessions" "${YII2_RUN_DIR}/tmp"
+        # yii2-home gives www-data its private home here, for the Composer install at startup
+        install -d -m 1777 -o root -g root "${YII2_RUN_DIR}/home"
         export YII2_FPM_LISTEN_OWNER=www-data
         return 0
     fi

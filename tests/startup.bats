@@ -5,14 +5,25 @@
 
 load helpers
 
-@test "creates runtime/, web/assets/ and web/uploads/ before it runs a command" {
+@test "creates runtime/ and web/assets/ before it runs a command, and web/uploads/ only through CUSTOM_DIRECTORIES" {
     only_for_flavors apache
 
     run -0 run_app -- true
-
     assert_directory "${APP_DIR}/runtime"
     assert_directory "${APP_DIR}/web/assets"
+    assert_missing "${APP_DIR}/web/uploads"
+
+    run -0 run_app CUSTOM_DIRECTORIES=/var/www/app/web/uploads -- true
     assert_directory "${APP_DIR}/web/uploads"
+}
+
+@test "says in its banner that YII_ENV and YII_DEBUG are not set, and names their values when they are" {
+    shopt -s extglob
+    run -0 run_container -- true
+    assert_contains "${output//$'\e['*([0-9;])m/}" "Environment: not set | Debug: not set"
+
+    run -0 run_container YII_ENV=dev YII_DEBUG=1 -- true
+    assert_contains "${output//$'\e['*([0-9;])m/}" "Environment: dev | Debug: 1"
 }
 
 @test "dev: runs composer install at startup when vendor/ is missing" {

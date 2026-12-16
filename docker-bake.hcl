@@ -5,13 +5,10 @@
 # name for every PHP version and variant (dot replaced by dash):
 #   image-<flavor>-<php>-<variant>   tagged image
 #   digest-<flavor>-<php>-<variant>  untagged image pushed by digest (CI manifest merge)
-#   image-<php>-<variant>            the apache image under the target names of the earlier releases, and
-#   digest-<php>-<variant>           the same for digest-*
 #
 # Examples:
 #   docker buildx bake                                  # every stable image of every flavor
 #   docker buildx bake image-fpm-8-5-prod --load        # one image into the local store
-#   docker buildx bake image-8-5-prod --load            # the apache image, by its earlier target name
 #   docker buildx bake --print image                    # every image-<flavor>-* target as JSON
 #==============================================================================
 
@@ -21,7 +18,7 @@ variable "NAMESPACE" {
 }
 
 # Repository of the apache images when set, instead of <NAMESPACE>/apache: the variable that named the one image
-# repository before the flavors, kept so that its earlier uses (IMAGE=... docker buildx bake image-8-5-prod) still work.
+# repository before the flavors, still read by the CI scripts (IMAGE=... docker buildx bake image-apache-8-5-prod).
 variable "IMAGE" {
   default = ""
 }
@@ -101,7 +98,7 @@ variable "PHP" {
       version = "8.6",
       base    = "8.6",
       args = {
-        PHP_EXTENSIONS     = "@composer bcmath gd intl mbstring opcache pcntl pdo_mysql pdo_pgsql zip"
+        PHP_EXTENSIONS     = "@composer bcmath gd intl mbstring opcache pcntl pdo_mysql pdo_pgsql sockets zip"
         PHP_EXTENSIONS_DEV = ""
       }
     },
@@ -210,32 +207,6 @@ target "digest" {
   target = flavor
   args   = merge(build_args(php, variant), flavor_args(flavor))
   output = digest_output(flavor)
-}
-
-# The apache targets under the names of the releases before the flavors (image-8-5-prod, digest-8-5-prod), so that the
-# documented commands keep working: the same build, tags and output as image-apache-* and digest-apache-*.
-target "image-earlier-names" {
-  inherits = ["_common"]
-  name     = "image-${slug(php, variant)}"
-  matrix = {
-    php     = PHP
-    variant = VARIANTS
-  }
-  target = "apache"
-  args   = build_args(php, variant)
-  tags   = image_tags("apache", php, variant)
-}
-
-target "digest-earlier-names" {
-  inherits = ["_common"]
-  name     = "digest-${slug(php, variant)}"
-  matrix = {
-    php     = PHP
-    variant = VARIANTS
-  }
-  target = "apache"
-  args   = build_args(php, variant)
-  output = digest_output("apache")
 }
 
 # Stable images of every flavor; experimental versions are built by naming their targets explicitly.

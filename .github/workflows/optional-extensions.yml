@@ -1,0 +1,65 @@
+---
+on:
+  # Every Tuesday, a day after the weekly rebuild of release.yml (Mondays at 04:23 UTC) moved the rolling tags.
+  schedule:
+    - cron: "17 7 * * 2"
+
+  workflow_dispatch:
+
+name: optional-extensions
+
+permissions:
+  contents: read
+
+concurrency:
+  group: optional-extensions
+  cancel-in-progress: false
+
+# Installs the Oracle and SQL Server drivers with install-extensions in a derived image of the latest published `prod`
+# image and checks that they load (tests/extending.bats). No pull request or release waits for it; a failure fails this
+# workflow.
+jobs:
+  extensions:
+    name: ${{ matrix.extensions }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+
+    permissions:
+      contents: read
+
+    strategy:
+      fail-fast: false
+      matrix:
+        extensions:
+          - oci8 pdo_oci
+          - pdo_sqlsrv sqlsrv
+
+    steps:
+      - name: Checkout tests.
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          sparse-checkout: |
+            tests
+
+      - name: Checkout bats-core.
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          path: bats-core
+          persist-credentials: false
+          repository: bats-core/bats-core
+          ref: eb7f42f8d608ac693d7a4b67474f6714ea68cfc5 # v1.14.0
+
+      - name: Pull the latest prod image.
+        env:
+          OWNER: ${{ github.repository_owner }}
+        run: docker pull "ghcr.io/${OWNER,,}/apache:latest"
+
+      - name: Install the extensions in a derived image and load them.
+        env:
+          BATS: ${{ github.workspace }}/bats-core/bin/bats
+          CONTRACT_OPTIONAL_EXTENSIONS: ${{ matrix.extensions }}
+          OWNER: ${{ github.repository_owner }}
+        run: >-
+          bash tests/run.sh "ghcr.io/${OWNER,,}/apache:latest" --filter 'install-extensions adds optional extensions'
+          tests/extending.bats

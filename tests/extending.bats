@@ -10,8 +10,11 @@ load helpers
 @test "install-extensions adds optional extensions, bundled and from PECL, and removes the toolchain again" {
     # tidy is bundled with PHP, yaml comes from PECL; both load a Debian library the image does not ship, which the purge
     # must keep. yaml 2.3.0 does not build on PHP 8.6 (README "Optional extensions"), so an 8.6 image gets tidy only.
+    # CONTRACT_OPTIONAL_EXTENSIONS replaces them, as the weekly workflow optional-extensions.yml does for the drivers.
     local -a extensions=(tidy yaml)
-    if [[ "$IMAGE_PHP_VERSION" == 8.6 ]]; then
+    if [[ -n "${CONTRACT_OPTIONAL_EXTENSIONS:-}" ]]; then
+        read -r -a extensions <<<"$CONTRACT_OPTIONAL_EXTENSIONS"
+    elif [[ "$IMAGE_PHP_VERSION" == 8.6 ]]; then
         extensions=(tidy)
     fi
 
