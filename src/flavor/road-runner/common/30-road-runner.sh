@@ -186,7 +186,7 @@ flavor_configure() {
             "${ROADRUNNER_STATUS_ADDRESS}"
         log INFO "Remedy: set http.address to \${ROADRUNNER_HTTP_ADDRESS}, status.address to" \
             "\${ROADRUNNER_STATUS_ADDRESS} and endure.grace_period to \${ROADRUNNER_GRACE_PERIOD}s in the file" \
-            "(docs/configuration.md, RoadRunner)"
+            "(docs/road-runner.md, Configuration file)"
     fi
 
     if ((ROADRUNNER_STOP_TIMEOUT > 0)); then

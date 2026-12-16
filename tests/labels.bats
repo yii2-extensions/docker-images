@@ -1,6 +1,6 @@
 #!/usr/bin/env bats
 # Image labels: the OCI annotation keys and the namespaced labels of the image, the flavor among them.
-# README.md "Image labels".
+# docs/tags.md "Image labels".
 
 load helpers
 

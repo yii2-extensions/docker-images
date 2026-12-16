@@ -1,6 +1,6 @@
 #!/usr/bin/env bats
 # Responses pass through Apache as the application sends them.
-# docs/configuration.md "Apache and HTTPS" (cookie attributes, error response bodies, dynamic cache policy, static
+# docs/apache.md "Apache and HTTPS" (cookie attributes, error response bodies, dynamic cache policy, static
 # cache lifetimes and the default Content-Security-Policy).
 
 load helpers

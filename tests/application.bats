@@ -1,6 +1,6 @@
 #!/usr/bin/env bats
 # Where the application lives: APP_BASE_DIR and APP_PUBLIC_DIR, and how they relate to APACHE_DOCUMENT_ROOT.
-# docs/configuration.md "Application directory"; README.md "Configuration".
+# docs/configuration.md "Application directory".
 #
 # The tests that move the application mount it at /app with its public directory renamed to public/, the layout every
 # image of the family shares and the default of the fpm and cli flavors. The image's defaults (/var/www/app and web/ for

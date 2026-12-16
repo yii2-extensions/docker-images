@@ -1,7 +1,7 @@
 #!/usr/bin/env bats
 # shellcheck disable=SC2016 # hook code in single quotes, expanded by the hook inside the container
 # Startup hooks: the *.sh files of /etc/entrypoint.d that derived images add.
-# README.md "Extending the image" (startup hooks); docs/configuration.md "Startup hooks" and "Startup sequence".
+# docs/configuration.md "Startup hooks" and "Startup sequence"; docs/extensions.md "Startup steps of a derived image".
 #
 # Each hook of these tests appends a line to /tmp/hooks.log inside the container, and the command prints that file, so
 # the output shows which hooks ran, in which order and as which user, before the command.

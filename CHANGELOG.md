@@ -11,6 +11,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - feat!: add Xdebug variables and FPM pool fallbacks, load `sockets` in every flavor, give any `--user` a home; drop `uploads` and the alias targets.
 - feat!: read every `PHP_*` setting from one `server.ini` loaded by PHP-FPM, FrankenPHP and RoadRunner workers; commands read memory and timezone.
 - refactor: copy the files every flavor shares as one layer, four layers fewer per image; move repeated script and test helpers into one place.
+- docs: split the guides into one page per flavor and subject, shorten the README, add `UPGRADE.md`; the messages of the images name the new pages.
 
 ## v2.10.0 December 15, 2026
 

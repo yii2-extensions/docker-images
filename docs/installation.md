@@ -30,18 +30,25 @@ docker buildx version
 
 ## Select and pull an image
 
-Read the [flavor](../README.md#flavors), [tag](../README.md#tags) and [variant](../README.md#variants) tables. Each
-flavor is its own package with the same tags: `ghcr.io/yii2-extensions/apache`, `ghcr.io/yii2-extensions/fpm`,
-`ghcr.io/yii2-extensions/cli`, `ghcr.io/yii2-extensions/road-runner` and `ghcr.io/yii2-extensions/frankenphp`. PHP 8.3,
-8.4, 8.5 and 8.6 have `prod` and `dev` variants; the PHP 8.6 images, published from v2.7.0, are thread-safe (ZTS) and
-have fewer extensions, without Xdebug (see the variant table), and the `frankenphp` images are thread-safe in every PHP
-version. `latest` currently selects PHP 8.5 `prod`, which skips Composer at startup and is not the development default.
-The `fpm` and `cli` packages exist from v2.6.0, the `road-runner` package from v2.8.0, the `frankenphp` package from
-v2.10.0.
+Choose the flavor first, then the PHP version and the variant:
+
+| Flavor        | Image                                 | Main process                      | Application        | Port               | Stop signal | Health check             |
+| ------------- | ------------------------------------- | --------------------------------- | ------------------ | ------------------ | ----------- | ------------------------ |
+| `apache`      | `ghcr.io/yii2-extensions/apache`      | `supervisord`: Apache and PHP-FPM | `/var/www/app/web` | HTTP 80, HTTPS 443 | `SIGTERM`   | HTTP request to PHP-FPM  |
+| `fpm`         | `ghcr.io/yii2-extensions/fpm`         | PHP-FPM                           | `/app/public`      | FastCGI 9000       | `SIGQUIT`   | FastCGI ping to PHP-FPM  |
+| `cli`         | `ghcr.io/yii2-extensions/cli`         | the command, under `tini`         | `/app`             | none               | `SIGTERM`   | none                     |
+| `road-runner` | `ghcr.io/yii2-extensions/road-runner` | RoadRunner, under `tini`          | `/app/public`      | HTTP 8080          | `SIGTERM`   | RoadRunner status plugin |
+| `frankenphp`  | `ghcr.io/yii2-extensions/frankenphp`  | FrankenPHP, under `tini`          | `/app/public`      | HTTP 8080          | `SIGTERM`   | HTTP request to Caddy    |
+
+Each flavor is its own package with the same [tags](tags.md): `<php>-debian-<variant>`, rebuilt every week, and
+`<php>-debian-<variant>-v<version>`, frozen at release. PHP 8.3, 8.4, 8.5 and 8.6 have a `prod` and a `dev`
+[variant](php.md#variants); `dev` is `prod` plus Xdebug, Node.js and npm. The PHP 8.6 images are thread-safe (ZTS) and
+have fewer extensions, without Xdebug, and the `frankenphp` images are thread-safe in every PHP version. `latest`
+selects PHP 8.5 `prod`, which skips Composer at startup and is not the development default.
 
 ```bash
-docker buildx imagetools inspect ghcr.io/yii2-extensions/apache:8.5-debian-dev-v2.0.0
-docker pull ghcr.io/yii2-extensions/apache:8.5-debian-dev-v2.0.0
+docker buildx imagetools inspect ghcr.io/yii2-extensions/apache:8.5-debian-dev
+docker pull ghcr.io/yii2-extensions/apache:8.5-debian-dev
 ```
 
 Use the exact tag or digest you inspected. A successful local Bake build does not prove that a tag is published. A
@@ -49,58 +56,47 @@ missing or denied manifest can mean a wrong tag or registry access problem; do n
 tags require a pull and container recreation to adopt updates.
 
 To confirm that a digest was published by this repository's release workflow, verify its cosign signature and read its
-SBOM and provenance as shown in [Verify an image](../README.md#verify-an-image). Frozen tags are signed from v2.7.0;
-those of v2.6.0 and earlier releases are not.
+SBOM and provenance as shown in [Verify an image](tags.md#verify-an-image).
 
-Frozen tags are kept for ever, with everything they reference; their signatures are kept in the `signatures` package. A
-weekly [registry cleanup](testing.md#registry-cleanup) lists, and once the maintainers switch deletion on removes, every
-image version that no tag reaches and that is more than 14 days old, such as the digests a rolling tag left behind. To
-pin a digest for longer, pin the digest of a frozen tag.
+The `fpm`, `cli`, `road-runner` and `frankenphp` flavors use `/app`, `public/` and unprivileged ports. The `apache`
+flavor keeps `/var/www/app`, `web/` and ports 80 and 443 until a major release; `APP_BASE_DIR`, `APP_PUBLIC_DIR`,
+`APACHE_HTTP_PORT` and `APACHE_HTTPS_PORT` move them. The `fpm`, `cli` and `road-runner` images of one release share
+their root filesystem layer, so a host that runs two of them pulls and stores it once; the `cli` and `road-runner`
+images therefore also contain the PHP-FPM binary, which they never start, and the `road-runner` image adds the `rr`
+binary in a second layer. The `frankenphp` image is built on the upstream
+[`dunglas/frankenphp`](https://hub.docker.com/r/dunglas/frankenphp) image, whose FrankenPHP binary is linked against a
+thread-safe (ZTS) PHP of the same version: its root filesystem layer holds that PHP, the same extensions and the binary.
 
 ## Match the document root
 
-The `fpm`, `cli`, `road-runner` and `frankenphp` flavors default to `/app` with its `public/` directory, which the Yii
-22.0 basic template uses; this section concerns the `apache` flavor, which defaults to `/var/www/app/web`. The
-[Yii 22.0 basic template on branch `22`](https://github.com/yiisoft/yii2-app-basic/tree/22/public) uses `public/`
-instead; templates with `web/index.php` use the image default. From the Yii 22.0 application's root, prepare its
-writable directories and pass its actual document root:
+The `fpm`, `cli`, `road-runner` and `frankenphp` flavors default to `/app` with its `public/` directory, which the
+[Yii 22.0 basic template on branch `22`](https://github.com/yiisoft/yii2-app-basic/tree/22/public) uses. The `apache`
+flavor defaults to `/var/www/app` and `web/`, as the templates with `web/index.php` have it. To serve an application
+whose entry script is `public/index.php` with the `apache` flavor, name its public directory:
 
 ```bash
-mkdir -p runtime public/assets
-docker run -d --name yii22-app --user "$(id -u):$(id -g)" \
-    -p 127.0.0.1:8080:80 -p 127.0.0.1:8443:443 \
-    -e APACHE_DOCUMENT_ROOT=/var/www/app/public \
-    --mount type=bind,src="$PWD",dst=/var/www/app \
-    ghcr.io/yii2-extensions/apache:8.5-debian-dev-v2.5.0
+docker run -d --name app --user "$(id -u):$(id -g)" -p 127.0.0.1:8080:80 -p 127.0.0.1:8443:443 \
+    -e APP_PUBLIC_DIR=public -v "$PWD":/var/www/app ghcr.io/yii2-extensions/apache:8.5-debian-dev
 ```
 
-`APACHE_DOCUMENT_ROOT` is all the image needs from `v2.5.0`: Apache reads the `.htaccess` front-controller rules of that
-directory and serves the assets published under it. The `v2.0.0` image also needed its virtual-host configuration
-(`/etc/apache2/conf-available/vhost-common.conf`) copied out, adapted to the directory and mounted back; use a newer tag
-instead.
-
-With Compose, add `APACHE_DOCUMENT_ROOT: /var/www/app/public` to the service environment. The entrypoint's generic
-`web/assets` setup does not prepare every custom document root; ensure the application's own public assets path is
-writable. Advanced templates similarly need the correct `frontend/web` or `backend/web` and their own runtime paths.
-
-Images from `v2.6.0` accept `APP_PUBLIC_DIR=public` instead of `APACHE_DOCUMENT_ROOT`: it sets the document root and the
-entrypoint also creates `public/assets`. `APP_BASE_DIR` moves the whole application, for example to `/app`; see the
-[application directory](configuration.md#application-directory). See the
+`APP_PUBLIC_DIR` sets the document root, and the entrypoint creates its `assets` directory. `APP_BASE_DIR` moves the
+whole application, for example to `/app`, the default of the other flavors; see the
+[application directory](configuration.md#application-directory), also for `APACHE_DOCUMENT_ROOT`, which serves a
+directory outside the application. An advanced template names `frontend/web` or `backend/web` the same way and prepares
+its own runtime directories. See the
 [Yii installation guide](https://yii2-framework.github.io/docs/guide/start-installation/) for application creation; keep
 that separate from pulling a runtime image.
 
 ## Start the application
 
-Use the [README quick start](../README.md#quick-start) for `docker run` or Compose, and its
-[nginx](../README.md#php-fpm-behind-nginx), [RoadRunner](../README.md#roadrunner), [FrankenPHP](../README.md#frankenphp)
-and [command line](../README.md#console-commands-and-queue-workers) sections for the `fpm`, `road-runner`, `frankenphp`
-and `cli` flavors. On Linux, run as your host UID:GID and grant that user access to the mounted project. The entrypoint
-creates `runtime/` and the `assets/` directory of the public directory (`web/` in `apache`, `public/` in the other
-flavors), and the directories of `CUSTOM_DIRECTORIES`; Composer also needs write access when it installs dependencies.
-Avoid root startup on a developer checkout: its Composer permission repair can recursively change project ownership.
-
-An arbitrary UID has a temporary Composer home during automatic installation. For a manual Composer command, set a
-writable cache explicitly as shown in [usage examples](examples.md#composer-and-console-commands).
+Start from the quick start of your flavor: [`apache`](apache.md#quick-start), [`fpm`](fpm.md#php-fpm-behind-nginx),
+[`road-runner`](road-runner.md#quick-start), [`frankenphp`](frankenphp.md#quick-start) or
+[`cli`](cli.md#console-commands). On Linux, run as your host UID:GID and grant that user access to the mounted project.
+The entrypoint creates `runtime/` and the `assets/` directory of the public directory (`web/` in `apache`, `public/` in
+the other flavors), and the directories of `CUSTOM_DIRECTORIES`; Composer also needs write access when it installs
+dependencies. Avoid root startup on a developer checkout: its Composer permission repair can recursively change project
+ownership. A UID without an account in the image gets a private home for Composer and npm; see
+[Users and privileges](users.md#home-of-the-container-user).
 
 Compose reads `.env` for interpolation; it does not automatically pass every value to the container. To use the
 repository's [.env.example](../.env.example), copy it to an application-specific file, review its development values,
@@ -110,5 +106,20 @@ disables automatic certificate generation and enables displayed PHP errors.
 Check container logs, `/health`, and an application route. A healthy PHP stack does not prove the application's routes,
 database credentials or migrations work. [Configuration](configuration.md) describes startup behavior and
 [testing](testing.md) explains isolated validation.
+
+## Build an application image
+
+For production, build an application image on top of `prod` so the code and its dependencies are part of the image:
+
+```dockerfile
+FROM ghcr.io/yii2-extensions/apache:8.5-debian-prod
+
+COPY --chown=www-data:www-data . /var/www/app
+RUN composer install --no-dev --optimize-autoloader --no-interaction --no-progress
+```
+
+Keep credentials, `.env`, `.git`, local `vendor/`, `node_modules/`, runtime files, and uploads out of the build context
+with an application `.dockerignore`. Include `composer.lock`; decide which application Composer scripts and plugins may
+run during the build. The image does not configure your database or persist uploaded files.
 
 [Back to documentation](../README.md#documentation)

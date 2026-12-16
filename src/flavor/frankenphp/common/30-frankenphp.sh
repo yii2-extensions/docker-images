@@ -206,7 +206,7 @@ flavor_configure() {
             "sets there, and the health check fails unless the file answers ${HEALTHCHECK_PATH} on port" \
             "${FRANKENPHP_HTTP_PORT}"
         log INFO "Remedy: serve http://:{\$FRANKENPHP_HTTP_PORT} and answer {\$HEALTHCHECK_PATH} to the loopback" \
-            "address in the file (docs/configuration.md, FrankenPHP)"
+            "address in the file (docs/frankenphp.md, Caddyfile)"
     fi
 
     # The variables of the upstream image mean something only to a Caddyfile that reads them

@@ -8,7 +8,7 @@
 # ROADRUNNER_STATUS_ADDRESS (the health check asks the status plugin there),
 # ROADRUNNER_RPC_ADDRESS, ROADRUNNER_GRACE_PERIOD, ROADRUNNER_LOG_MODE and
 # APP_PUBLIC_DIR. An application's own .rr.yaml should read the same variables
-# (docs/configuration.md, RoadRunner).
+# (docs/road-runner.md, Configuration file).
 #==============================================================================
 
 version: "3"

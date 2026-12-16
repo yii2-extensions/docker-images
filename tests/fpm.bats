@@ -1,8 +1,7 @@
 #!/usr/bin/env bats
 # shellcheck disable=SC2016 # hook and PHP code in single quotes, expanded inside the container
 # The fpm flavor: PHP-FPM alone, answering FastCGI on port 9000 to a web server in another container.
-# README.md "Flavors", "Quick start" (PHP-FPM behind nginx), "Health checks" and "Stopping"; docs/configuration.md
-# "PHP-FPM status", "Stopping" and "Users and privileges".
+# docs/fpm.md; docs/stopping.md "Health checks" and "fpm"; docs/users.md.
 #
 # The start helpers put an nginx container with tests/fpm/nginx.conf in front of the image, on a network of the test:
 # it serves the public directory of the mounted application and passes the entry script to PHP-FPM, as the nginx layer

@@ -1,7 +1,7 @@
 #!/usr/bin/env bats
 # Logs on the container's output, and a clean, graceful stop.
-# docs/configuration.md "Apache and HTTPS" (APACHE_ACCESS_LOG, JSON access logs), "Health endpoints" and "Stopping";
-# README.md "Upgrading from v1" (nothing is logged to files inside the container) and "Stopping".
+# docs/apache.md "Apache and HTTPS" (APACHE_ACCESS_LOG, JSON access logs) and "Health endpoints"; docs/stopping.md;
+# UPGRADE.md "Upgrading from v1" (nothing is logged to files inside the container).
 
 load helpers
 
