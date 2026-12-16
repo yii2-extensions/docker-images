@@ -275,7 +275,7 @@ variant_extensions() {
     done <<<"$output"
 }
 
-@test "applies PHP_MEMORY_LIMIT and PHP_DATE_TIMEZONE to commands and docker exec, and no other PHP setting variable" {
+@test "applies PHP_MEMORY_LIMIT and PHP_DATE_TIMEZONE to commands and docker exec, and no other setting of the requests" {
     local code='echo ini_get("memory_limit"), " ", ini_get("date.timezone"), " ", ini_get("post_max_size"), " ",
         ini_get("disable_functions") === "" ? "none" : "set", "\n";'
     local -a variables=(PHP_MEMORY_LIMIT=300M PHP_DATE_TIMEZONE=Europe/Madrid PHP_POST_MAX_SIZE=20M

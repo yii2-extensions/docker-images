@@ -930,7 +930,9 @@ variable instead. On PHP 8.6, whose images are thread-safe, a pool's `disable_fu
 `SIGSEGV` when they stop or are recycled ([php/php-src#21974](https://github.com/php/php-src/issues/21974)); the
 variable does not, so use it there.
 
-In `road-runner`, `zz-road-runner.ini` follows `server.ini` in the same directory: `display_errors` is always off there,
+In `road-runner`, `PHP_MAX_EXECUTION_TIME` and `PHP_MAX_INPUT_TIME` have no effect: a worker is a PHP command line
+process, which runs without these limits whatever an ini file says (`ROADRUNNER_STOP_TIMEOUT` bounds a request when the
+container stops). `zz-road-runner.ini` follows `server.ini` in the same directory: `display_errors` is always off there,
 whatever `PHP_DISPLAY_ERRORS` says, and each error reaches RoadRunner's log through `PHP_LOG_ERRORS` (see
 [RoadRunner](#roadrunner)).
 
