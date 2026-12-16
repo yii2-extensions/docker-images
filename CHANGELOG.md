@@ -5,7 +5,7 @@ All notable changes to this project will be documented in this file.
 The format is based on [Conventional Commits](https://www.conventionalcommits.org/en/v1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## v3.0.0 Under development
+## v3.0.0 December 16, 2026
 
 - feat!: drop the `full` variant; `dev` is `prod` plus Xdebug and Node.js, other extensions are optional through `install-extensions`.
 - feat!: add Xdebug variables and FPM pool fallbacks, load `sockets` in every flavor, give any `--user` a home; drop `uploads` and the alias targets.
