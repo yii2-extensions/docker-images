@@ -31,8 +31,12 @@ alone does not establish the running image's source revision.
 
 Read the matching `README.md` and only the relevant guide:
 
-- `docs/installation.md`: requirements, tags, setup.
-- `docs/configuration.md`: startup flags, permissions, FPM and Xdebug.
+- `docs/installation.md`: requirements, image selection, document root, setup.
+- `docs/tags.md`: tags, signatures, labels.
+- `docs/apache.md`, `docs/fpm.md`, `docs/road-runner.md`, `docs/frankenphp.md`, `docs/cli.md`: the flavor in use.
+- `docs/configuration.md`: startup sequence, application directory, Composer, migrations, hooks.
+- `docs/php.md`: variants, PHP settings and Xdebug; `docs/extensions.md`: adding extensions.
+- `docs/users.md`: permissions and runtime state; `docs/stopping.md`: health checks and stops.
 - `docs/examples.md`: mounts, console commands, diagnostics.
 - `docs/testing.md`: image contract tests, stack checks and application checks.
 

@@ -1,8 +1,7 @@
 #!/usr/bin/env bats
 # shellcheck disable=SC2016 # Caddyfile, hook and PHP code in single quotes, expanded inside the container
 # The frankenphp flavor: FrankenPHP serving HTTP on port 8080, in classic or worker mode.
-# README.md "Flavors", "Quick start" (FrankenPHP), "Health checks" and "Stopping"; docs/configuration.md "FrankenPHP",
-# "Stopping" and "Users and privileges".
+# docs/frankenphp.md; docs/stopping.md "Health checks" and "frankenphp"; docs/users.md.
 #
 # The application is the fixture: its public/index.php as it is in the classic mode, and tests/frankenphp/worker.php
 # as public/index.php in the worker mode, with the fixture's front controller moved to public/fixture.php. Both get
@@ -61,7 +60,7 @@ write_app_caddyfile() {
     chmod -R a+rX "$APP_DIR"
 }
 
-# The application's Caddyfile that docs/configuration.md recommends, shortened to what the tests need: every value the
+# The application's Caddyfile that docs/frankenphp.md recommends, shortened to what the tests need: every value the
 # image depends on read from its variables, and a header that tells which file FrankenPHP read.
 recommended_caddyfile() {
     printf '%s\n' \

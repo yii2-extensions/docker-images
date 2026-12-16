@@ -1,8 +1,7 @@
 #!/usr/bin/env bats
 # shellcheck disable=SC2016 # configuration, hook and PHP code in single quotes, expanded inside the container
 # The road-runner flavor: RoadRunner serving HTTP on port 8080 through PHP worker processes.
-# README.md "Flavors", "Quick start" (RoadRunner), "Health checks" and "Stopping"; docs/configuration.md "RoadRunner",
-# "Stopping" and "Users and privileges".
+# docs/road-runner.md; docs/stopping.md "Health checks" and "road-runner"; docs/users.md.
 #
 # The application is the fixture with tests/road-runner/worker.php as its public/index.php, the entry script the
 # image's RoadRunner configuration runs, and the Composer packages of a RoadRunner worker (tests/road-runner/
@@ -61,7 +60,7 @@ write_app_config() {
     chmod a+r "${APP_DIR}/.rr.yaml"
 }
 
-# The application's .rr.yaml that docs/configuration.md recommends: every value the image depends on read from its
+# The application's .rr.yaml that docs/road-runner.md recommends: every value the image depends on read from its
 # variables. FIXTURE_CONFIG tells the worker which file RoadRunner read.
 recommended_config() {
     printf '%s\n' \

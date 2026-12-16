@@ -1,6 +1,6 @@
 #!/usr/bin/env bats
 # Serving the application over HTTP and HTTPS.
-# README.md "Quick start" and "Configuration"; docs/configuration.md "Apache and HTTPS".
+# docs/apache.md "Quick start" and "Apache and HTTPS".
 
 load helpers
 

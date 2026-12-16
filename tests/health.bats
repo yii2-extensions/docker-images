@@ -1,6 +1,6 @@
 #!/usr/bin/env bats
 # Health checks: the Docker HEALTHCHECK, the public endpoint and the loopback-only endpoints.
-# README.md "Health checks"; docs/configuration.md "Health endpoints" and "PHP-FPM status".
+# docs/stopping.md "Health checks"; docs/apache.md "Health endpoints"; docs/fpm.md "PHP-FPM status".
 
 load helpers
 

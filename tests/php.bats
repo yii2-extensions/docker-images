@@ -1,10 +1,10 @@
 #!/usr/bin/env bats
 # PHP and the tools of each variant.
-# README.md "Variants" and "Extending the image"; docs/configuration.md "PHP".
+# docs/php.md "Variants" and "PHP settings"; docs/extensions.md.
 
 load helpers
 
-# The extensions of each variant, as the README "Variants" table lists them: those of every variant, and those dev adds.
+# The extensions of each variant, as docs/php.md "Variants" lists them: those of every variant, and those dev adds.
 # A build with other lists (per-version `args` in docker-bake.hcl) passes them in the same variables; installer-only
 # entries such as @composer and version suffixes such as -3.4.5 are not extension names and are ignored.
 variant_extensions() {

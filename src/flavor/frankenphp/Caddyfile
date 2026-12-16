@@ -8,7 +8,7 @@
 # check asks for it), FRANKENPHP_MODE, FRANKENPHP_WORKER_COUNT,
 # FRANKENPHP_MAX_REQUESTS, FRANKENPHP_ADMIN_ADDRESS, APP_BASE_DIR and
 # APP_PUBLIC_DIR. An application's own Caddyfile should read the same variables
-# (docs/configuration.md, FrankenPHP).
+# (docs/frankenphp.md, Caddyfile).
 #==============================================================================
 
 # The mode, imported by its name, FRANKENPHP_MODE: classic runs the entry script for every request; worker boots it

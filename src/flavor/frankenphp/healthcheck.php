@@ -106,6 +106,6 @@ if ($status[1][0] !== '2') {
 
     fail(
         "FrankenPHP answered {$status[1]} for {$path}, which the Caddyfile should answer itself to the loopback"
-        . " address (the image's does, see docs/configuration.md): {$excerpt}",
+        . " address (the image's does, see docs/frankenphp.md): {$excerpt}",
     );
 }

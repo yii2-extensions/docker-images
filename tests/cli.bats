@@ -1,8 +1,8 @@
 #!/usr/bin/env bats
 # shellcheck disable=SC2016 # PHP code in single quotes, its variables are not shell variables
 # The cli flavor: the PHP command line for console commands, queue workers and CI.
-# README.md "Flavors" and "Quick start" (console commands and a queue worker); docs/configuration.md "Startup sequence",
-# "Composer" and "Stopping"; docs/examples.md "Composer and console commands".
+# docs/cli.md; docs/configuration.md "Startup sequence" and "Composer"; docs/stopping.md "cli"; docs/examples.md
+# "Composer and console commands".
 
 load helpers
 

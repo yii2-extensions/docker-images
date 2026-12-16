@@ -1,6 +1,6 @@
 #!/usr/bin/env bats
 # Startup preparation: directories, Composer, migrations and service waits, before the stack or a command starts.
-# docs/configuration.md "Startup sequence", "Service wait", "Composer" and "Yii migrations"; README.md "Upgrading
+# docs/configuration.md "Startup sequence", "Service wait", "Composer" and "Yii migrations"; UPGRADE.md "Upgrading
 # from v1" (`prod` skips `composer install`, `FAIL_ON_*` flags).
 
 load helpers

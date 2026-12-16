@@ -1,6 +1,6 @@
 #!/usr/bin/env bats
 # Users and privileges: who runs the stack, and who owns the files the container creates.
-# README.md "Quick start" and "Users and privileges"; docs/configuration.md "Users and privileges".
+# docs/users.md; docs/apache.md "Quick start".
 
 load helpers
 
