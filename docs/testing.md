@@ -26,7 +26,7 @@ Tool references:
 
 ## Build the images
 
-application test. No build command here publishes images; never use the `digest-*` targets for local validation.
+The commands below do not publish images. Never use the `digest-*` targets for local validation.
 
 `docker-bake.hcl` is the single source of truth for flavors, PHP versions, the RoadRunner and FrankenPHP releases,
 variants and tags. Adding a PHP version is one entry in its `PHP` variable; an entry whose `base` differs from `version`
