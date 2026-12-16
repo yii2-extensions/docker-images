@@ -111,12 +111,12 @@ fastcgi_get() {
     assert_equal "$(lines 'php-fpm 0' 'php-fpm 33')" "$(stack_users)"
 }
 
-@test "creates runtime/, public/assets/, public/uploads/ and vendor/ owned by the --user in a project bind-mounted at /app" {
+@test "creates runtime/, public/assets/ and vendor/ owned by the --user in a project bind-mounted at /app, and no uploads/" {
     start_app SKIP_COMPOSER_INSTALL=false
 
     assert_owner "$(id -u)" "${APP_DIR}/runtime"
     assert_owner "$(id -u)" "${APP_DIR}/public/assets"
-    assert_owner "$(id -u)" "${APP_DIR}/public/uploads"
+    assert_missing "${APP_DIR}/public/uploads"
     assert_owner "$(id -u)" "${APP_DIR}/vendor/autoload.php"
 }
 

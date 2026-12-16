@@ -85,3 +85,58 @@ load helpers
 
     assert_equal "" "$output" "Paths under /etc/apache2 not owned by root"
 }
+
+# Writes a global setting with Composer and, in dev, with npm, then prints where each keeps its files and the private
+# home of the calling user under /run/yii2/home, if it has one
+# shellcheck disable=SC2016 # expanded inside the container
+HOME_REPORT='composer config --global github-oauth.github.com contract-token
+    printf "composer %s %s\n" "$(composer config --global home)" "$(composer config --global github-oauth.github.com)"
+    if command -v npm >/dev/null; then
+        npm config set fund false
+        printf "npm %s %s\n" "$(npm config get cache)" "$(npm config get fund)"
+    fi
+    stat -c "home %u %a" "/run/yii2/home/$(id -u)" 2>/dev/null || echo "home none"'
+
+# Usage: assert_homes <output of HOME_REPORT> <Composer home> <npm cache> <private home line>
+assert_homes() {
+    assert_contains "$1" "composer $2 contract-token"
+    if [[ "$IMAGE_VARIANT" == dev ]]; then
+        assert_contains "$1" "npm $3 false"
+    fi
+    assert_contains "$1" "$4"
+}
+
+@test "gives composer and npm a private home for a --user UID, through the entrypoint and in docker exec" {
+    local other=$((OTHER_UID + 1))
+
+    run -0 run_container --user "${OTHER_UID}:${OTHER_UID}" -- bash -c "$HOME_REPORT"
+    assert_homes "$output" "/run/yii2/home/${OTHER_UID}/.composer" "/run/yii2/home/${OTHER_UID}/.npm" "home ${OTHER_UID} 700"
+
+    new_container
+    docker run --detach --pull never --name "$CONTAINER" --label "image-contract.run=${CONTRACT_RUN_ID}" \
+        --user "${OTHER_UID}:${OTHER_UID}" "$IMAGE" sleep 120 >/dev/null
+    run -0 docker exec "$CONTAINER" bash -c "$HOME_REPORT"
+    assert_homes "$output" "/run/yii2/home/${OTHER_UID}/.composer" "/run/yii2/home/${OTHER_UID}/.npm" "home ${OTHER_UID} 700"
+
+    # A directory another user created in its place is refused
+    docker exec "$CONTAINER" mkdir -m 0777 "/run/yii2/home/${other}"
+    run -1 docker exec --user "$other" "$CONTAINER" composer --version
+    assert_equal "composer: /run/yii2/home/${other} belongs to another user" "$output"
+}
+
+@test "keeps the Composer home of www-data, the default user, and gives its npm a private home" {
+    run -0 run_container -- bash -c "$HOME_REPORT"
+
+    assert_homes "$output" /var/www/.composer /run/yii2/home/33/.npm "home 33 700"
+}
+
+@test "keeps root's own homes in root mode, and gives www-data a private home for the Composer install at startup" {
+    share_app
+
+    run -0 run_container --user root --volume "${APP_DIR}:${APP_TARGET}:Z" SKIP_COMPOSER_INSTALL=false -- \
+        bash -c "${HOME_REPORT}"$'\n''stat -c "www-data %u %a" /run/yii2/home/33'
+
+    assert_homes "$output" /var/www/.composer /root/.npm "home none"
+    assert_contains "$output" "www-data 33 700"
+    assert_owner 33 "${APP_DIR}/vendor/autoload.php"
+}

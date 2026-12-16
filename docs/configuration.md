@@ -21,7 +21,8 @@ The five flavors share the entrypoint and read the variables that concern them:
 
 The entrypoint runs these steps in order and then starts the command.
 
-1. Prints a banner with the flavor, variant, PHP version, user, `YII_ENV` and `YII_DEBUG`.
+1. Prints a banner with the flavor, variant, PHP version, user, `YII_ENV` and `YII_DEBUG` (`not set` when unset or
+   empty).
 2. Checks the [application directory](#application-directory), creates the runtime state in `/run/yii2` (`apache`,
    `fpm`) and the application directories, configures Apache (`apache`), checks the PHP-FPM settings (`fpm`) or the
    RoadRunner settings and chooses the RoadRunner configuration file (`road-runner`) or the FrankenPHP settings and
@@ -35,11 +36,11 @@ The entrypoint runs these steps in order and then starts the command.
    instead (under `tini` in `road-runner` and `frankenphp`). The `cli` flavor always has a command, `php -a` by default,
    and runs it under `tini` (see [Stopping](#stopping)).
 
-Step 2 creates `runtime` under `APP_BASE_DIR` and `assets` and `uploads` under its `APP_PUBLIC_DIR` (`runtime`,
-`web/assets` and `web/uploads` under `/var/www/app` with the defaults) and writes the Apache ports and defines for
-HTTPS, the health endpoint and the PHP-FPM status. As root it also creates the `www-data` home directories and assigns
-`runtime` and the `assets` directory to `www-data`, skipping any path that is or passes through a symbolic link; as any
-other user it creates what it can and logs the remedy for what it cannot write. Apache configuration lives under
+Step 2 creates `runtime` under `APP_BASE_DIR`, `assets` under its `APP_PUBLIC_DIR` (`runtime` and `web/assets` under
+`/var/www/app` with the defaults) and the directories of `CUSTOM_DIRECTORIES`, and writes the Apache ports and defines
+for HTTPS, the health endpoint and the PHP-FPM status. As root it also creates the `www-data` home directories and
+assigns `runtime` and the `assets` directory to `www-data`, skipping any path that is or passes through a symbolic link;
+as any other user it creates what it can and logs the remedy for what it cannot write. Apache configuration lives under
 `/etc/apache2` and is static: the entrypoint only selects which sections apply through Apache defines, it never rewrites
 configuration files.
 
@@ -58,14 +59,29 @@ root, so custom programs in `/etc/supervisor/conf.d` of the `apache` flavor only
 | `/run/yii2/ssl`        | Generated self-signed certificate and key                                      | `apache`        |
 | `/run/yii2/sessions`   | PHP sessions (`PHP_SESSION_PATH`)                                              | `apache`, `fpm` |
 | `/run/yii2/tmp`        | PHP upload and temporary files                                                 | `apache`, `fpm` |
+| `/run/yii2/home/<uid>` | Home of one user for `composer`, `npm` and `npx` (see below)                   | every flavor    |
 
 The entrypoint creates the directories of its flavor at every start for the running user; in root mode they belong to
-root, except `sessions` and `tmp`, which belong to `www-data`. The `cli`, `road-runner` and `frankenphp` flavors keep no
-state there: the command line uses `/tmp`, RoadRunner talks to its workers through pipes, and FrankenPHP keeps Caddy's
-state and PHP's temporary files and sessions in `/tmp`. `/etc/apache2/envvars` sources `runtime.env` only when the
-calling user owns it, so run `docker exec` as the container user (the default) to get the same Apache configuration. In
-root mode nothing that root sources, executes or loads as configuration is writable by `www-data`; in the non-root modes
-no process can become root.
+root, except `sessions` and `tmp`, which belong to `www-data`, and `home`, which every user can add its own directory
+to. The private homes are created on first use (see below). Apart from them the `cli`, `road-runner` and `frankenphp`
+flavors keep no state there: the command line uses `/tmp`, RoadRunner talks to its workers through pipes, and FrankenPHP
+keeps Caddy's state and PHP's temporary files and sessions in `/tmp`. `/etc/apache2/envvars` sources `runtime.env` only
+when the calling user owns it, so run `docker exec` as the container user (the default) to get the same Apache
+configuration. In root mode nothing that root sources, executes or loads as configuration is writable by `www-data`; in
+the non-root modes no process can become root.
+
+In the `apache` flavor `supervisord` logs one `CRIT` line at startup,
+`Server 'unix_http_server' running without any HTTP authentication checking`: its control socket,
+`/run/yii2/supervisor/supervisor.sock`, is private to the container user (mode 0700), so it needs none.
+
+`composer`, and in `dev` `npm` and `npx`, run through a small wrapper. A user that cannot write its home, which is every
+user but root (`www-data` has `/var/www`, owned by root, and a UID without an account in the image has `/`), gets the
+private home `/run/yii2/home/<uid>`, created with mode 0700, for npm's cache and configuration; the wrapper refuses one
+that belongs to another user. When that user cannot write `COMPOSER_HOME` either (any UID but `www-data`), the Composer
+home and its cache move there too. Root and `www-data` keep `/var/www/.composer`, and an explicit writable `HOME` or
+`COMPOSER_HOME` wins. The same applies under the entrypoint, in a hook and in `docker exec`, so
+`composer config --global` and `npm config set` work for every user. The home lasts as long as the container; with a
+read-only `/run/yii2` the tools keep the home they have.
 
 A read-only root filesystem works with tmpfs mounts for the runtime state and the temporary directory, plus writable
 application directories when the application is part of the image (`/app/runtime` and `/app/public/assets` in the other
@@ -183,7 +199,7 @@ the same time. Set `SKIP_COMPOSER_INSTALL=false` to install before the command. 
 | `FORCE_COMPOSER_INSTALL` | `false`                                        | `true` installs even when `vendor/` already exists.                                                          |
 | `FIX_PERMS`              | `true`                                         | As root, `true` runs `chown -R www-data:www-data` and `chmod -R g+rwX` on `APP_BASE_DIR` before the install. |
 | `FAIL_ON_COMPOSER_ERROR` | `false`                                        | `true` exits with status 1 when the install fails; `false` logs and continues.                               |
-| `COMPOSER_HOME`          | `/var/www/.composer`                           | Set by the image.                                                                                            |
+| `COMPOSER_HOME`          | `/var/www/.composer`                           | Set by the image; a user that cannot write it gets a [private one](#users-and-privileges).                   |
 
 `FIX_PERMS` acts only when the install runs (not skipped, `composer.json` present, no `vendor/` unless
 `FORCE_COMPOSER_INSTALL=true`), as in v1: it gives `www-data` write access for Composer and leaves the application alone
@@ -395,8 +411,7 @@ The `road-runner` flavor runs [RoadRunner](https://roadrunner.dev/) (`rr serve`,
 `APP_BASE_DIR`, under `tini`. It answers HTTP itself and passes requests to PHP worker processes: PHP command line
 processes that run the application's worker loop and serve request after request. The application provides that loop,
 usually in its entry script, with the Composer packages `roadrunner/http` and a PSR-7 implementation such as
-`nyholm/psr7`; they require the `sockets` extension, which this flavor loads in every variant (the other flavors do
-not).
+`nyholm/psr7`; they require the `sockets` extension, which every flavor loads in every variant.
 
 | Variable                    | Default                | Description                                                                                                      |
 | --------------------------- | ---------------------- | ---------------------------------------------------------------------------------------------------------------- |
@@ -931,36 +946,47 @@ variable is removed from the container environment (`-e PHP_DISABLE_FUNCTIONS` o
 
 ## PHP-FPM pool
 
-| Variable                  | Default                                      |
-| ------------------------- | -------------------------------------------- |
-| `PHP_FPM_ACCESS_LOG`      | `/proc/self/fd/1`, `/proc/self/fd/2` (`fpm`) |
-| `PHP_FPM_CATCH_OUTPUT`    | `yes`                                        |
-| `PHP_FPM_IDLE_TIMEOUT`    | `10s`                                        |
-| `PHP_FPM_LOG_LEVEL`       | `warning`                                    |
-| `PHP_FPM_MAX_CHILDREN`    | `50`                                         |
-| `PHP_FPM_MAX_REQUESTS`    | `500`                                        |
-| `PHP_FPM_MAX_SPARE`       | `35`                                         |
-| `PHP_FPM_MIN_SPARE`       | `5`                                          |
-| `PHP_FPM_PM`              | `dynamic`                                    |
-| `PHP_FPM_REQUEST_TIMEOUT` | `30`                                         |
-| `PHP_FPM_RLIMIT_FILES`    | `131072`                                     |
-| `PHP_FPM_SLOWLOG_TIMEOUT` | `5s`                                         |
-| `PHP_FPM_START_SERVERS`   | `5`                                          |
+| Variable                  | Default                                |
+| ------------------------- | -------------------------------------- |
+| `PHP_FPM_ACCESS_LOG`      | `/dev/null`, `/proc/self/fd/2` (`fpm`) |
+| `PHP_FPM_CATCH_OUTPUT`    | `yes`                                  |
+| `PHP_FPM_IDLE_TIMEOUT`    | `10s`                                  |
+| `PHP_FPM_LOG_LEVEL`       | `warning`                              |
+| `PHP_FPM_MAX_CHILDREN`    | `50`                                   |
+| `PHP_FPM_MAX_REQUESTS`    | `500`                                  |
+| `PHP_FPM_MAX_SPARE`       | `35`                                   |
+| `PHP_FPM_MIN_SPARE`       | `5`                                    |
+| `PHP_FPM_PM`              | `dynamic`                              |
+| `PHP_FPM_REQUEST_TIMEOUT` | `30`                                   |
+| `PHP_FPM_RLIMIT_FILES`    | `131072`                               |
+| `PHP_FPM_SLOWLOG_TIMEOUT` | `5s`                                   |
+| `PHP_FPM_START_SERVERS`   | `5`                                    |
 
 Each variable maps to the [pool directive](https://www.php.net/manual/en/install.fpm.configuration.php) of the same role
 (`pm`, `pm.max_children`, `request_terminate_timeout`, `rlimit_files` and so on). The `apache` and `fpm` flavors share
 the pool and its defaults; the `fpm` flavor listens on TCP port 9000 instead of the socket of the `apache` flavor and
-adds `PHP_FPM_PROCESS_CONTROL_TIMEOUT` (see [Stopping](#stopping)). PHP-FPM points its own standard output to
-`/dev/null`, so in the `fpm` flavor, where it is the main process, its request log goes to standard error, as in the
-official image, and leaves out the health check's requests for `PHP_FPM_PING_PATH`. The pool keeps the container
-environment (`clear_env = no`), so PHP code reads every variable passed to the container, `YII_ENV` and `YII_DEBUG`
-included.
+adds `PHP_FPM_PROCESS_CONTROL_TIMEOUT` (see [Stopping](#stopping)). A variable removed from the container environment
+(`-e PHP_FPM_PM` or Compose `environment: [PHP_FPM_PM]` while it is unset on the host) gives its directive the default
+of this table, and so do the variables of [PHP](#php); an empty value stays empty, and a value PHP-FPM does not accept
+stops PHP-FPM at startup with the name of the directive. The pool keeps the container environment (`clear_env = no`), so
+PHP code reads every variable passed to the container, `YII_ENV` and `YII_DEBUG` included.
+
+`PHP_FPM_ACCESS_LOG` is the file of PHP-FPM's request log, one line per request:
+
+- `/dev/null`, the default of `apache`: no request log from PHP-FPM; Apache logs every request (see
+  [Apache and HTTPS](#apache-and-https)).
+- `/proc/self/fd/2`, the default of `fpm`: the container log, as in the official image. In `fpm` it leaves out the
+  health check's requests for `PHP_FPM_PING_PATH`; in `apache` each request is then logged twice, by Apache and by
+  PHP-FPM.
+- Another path: a file PHP-FPM appends to, which the user PHP-FPM runs as (`root` in root mode) must be able to create.
+
+PHP-FPM points its own standard output to `/dev/null`, so `/proc/self/fd/1` also discards the request log.
 
 ## Xdebug
 
 Xdebug is loaded in `dev` only. The PHP-FPM pool keeps the container environment (`clear_env = no`), so `XDEBUG_MODE`
-reaches web requests as well as CLI commands. The image ships no Xdebug settings; configure it with the standard
-[`XDEBUG_MODE`](https://xdebug.org/docs/all_settings#mode) and
+reaches web requests as well as CLI commands. Apart from the two variables below, the image ships no Xdebug settings;
+configure it with the standard [`XDEBUG_MODE`](https://xdebug.org/docs/all_settings#mode) and
 [`XDEBUG_CONFIG`](https://xdebug.org/docs/all_settings#XDEBUG_CONFIG) environment variables:
 
 ```bash
@@ -978,5 +1004,39 @@ development example; omit it and trigger selected requests with the `XDEBUG_TRIG
 Use `XDEBUG_MODE=off` when debugging is not required and `XDEBUG_MODE=coverage` for coverage runs. See
 [testing](testing.md) for CLI coverage and [usage examples](examples.md) for the distinction between web and CLI PHP
 settings.
+
+Two image variables set the Xdebug settings that `XDEBUG_CONFIG` cannot:
+
+| Variable                        | Default   | Xdebug setting                                                                         |
+| ------------------------------- | --------- | -------------------------------------------------------------------------------------- |
+| `PHP_XDEBUG_START_WITH_REQUEST` | `default` | [`xdebug.start_with_request`](https://xdebug.org/docs/all_settings#start_with_request) |
+| `PHP_XDEBUG_CONNECT_TIMEOUT_MS` | `200`     | [`xdebug.connect_timeout_ms`](https://xdebug.org/docs/all_settings#connect_timeout_ms) |
+
+The `php.ini` of `dev` reads them, so they apply the same way to commands, `docker exec`, PHP-FPM requests, RoadRunner
+workers and FrankenPHP in both modes; each PHP process reads them when it starts. Unset, they keep Xdebug's defaults,
+which is the behavior of earlier releases. An empty `PHP_XDEBUG_START_WITH_REQUEST` starts no session, as the default
+does without a trigger; an empty `PHP_XDEBUG_CONNECT_TIMEOUT_MS` gives up at once (`waited: 0 ms`). `prod` and the PHP
+8.6 images, which have no Xdebug, ignore both without a warning.
+
+`PHP_XDEBUG_START_WITH_REQUEST=yes` with `XDEBUG_MODE=debug` connects to the IDE at every request and command, without a
+trigger. When no IDE listens and the host does not refuse the connection, each request waits the whole timeout and logs
+one line: measured on `apache` 8.5 `dev`, a request took 202 ms with the default timeout and 21 ms with
+`PHP_XDEBUG_CONNECT_TIMEOUT_MS=20`, against 1 ms without a connection attempt, each with
+`Xdebug: [Step Debug] Time-out connecting to debugging client, waited: 200 ms` on standard error. A refused connection
+costs no time but still logs `Could not connect to debugging client` per request. With Docker Compose on Linux, give the
+container the host's address under the name `XDEBUG_CONFIG` uses:
+
+```yaml
+services:
+  app:
+    image: ghcr.io/yii2-extensions/apache:8.5-debian-dev
+    extra_hosts:
+      - host.docker.internal:host-gateway
+    environment:
+      XDEBUG_MODE: debug
+      XDEBUG_CONFIG: client_host=host.docker.internal client_port=9003
+      PHP_XDEBUG_START_WITH_REQUEST: "yes"
+      PHP_XDEBUG_CONNECT_TIMEOUT_MS: "50"
+```
 
 [Back to documentation](../README.md#documentation)

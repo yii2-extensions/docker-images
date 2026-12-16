@@ -16,7 +16,6 @@ setup_directories() {
     local -a app_dirs=(
         "${APP_BASE_DIR}/runtime"
         "${public}/assets"
-        "${public}/uploads"
     )
 
     # Add custom directories if specified
@@ -45,7 +44,7 @@ setup_directories() {
         return 0
     fi
 
-    app_dirs+=("/var/www/.composer" "/var/www/.npm" "/var/www/.cache" "/var/www/.config")
+    app_dirs+=("/var/www/.composer" "/var/www/.cache" "/var/www/.config")
     for dir in "${app_dirs[@]}"; do
         if ! path_is_canonical "$dir"; then
             log WARNING "Skipping ${dir}: it is or passes through a symbolic link"

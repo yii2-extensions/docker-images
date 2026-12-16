@@ -288,6 +288,14 @@ listening() {
     assert_contains "$(container_stderr)" "Mode: worker (FRANKENPHP_MODE), 1 workers (FRANKENPHP_WORKER_COUNT)"
 }
 
+@test "worker mode, dev: applies PHP_XDEBUG_START_WITH_REQUEST and PHP_XDEBUG_CONNECT_TIMEOUT_MS to the workers" {
+    only_with_xdebug
+    start_worker_app FRANKENPHP_WORKER_COUNT=1 PHP_XDEBUG_START_WITH_REQUEST=trigger PHP_XDEBUG_CONNECT_TIMEOUT_MS=50
+
+    assert_json "$(http_get /site/index)" '.ini["xdebug.start_with_request"] == "trigger"
+        and .ini["xdebug.connect_timeout_ms"] == "50"'
+}
+
 @test "worker mode: starts twice as many workers as CPUs unless FRANKENPHP_WORKER_COUNT says otherwise" {
     prepare_worker_app
     local cpus

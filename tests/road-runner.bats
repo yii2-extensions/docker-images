@@ -21,7 +21,7 @@ setup_file() {
     mkdir -p "${BATS_FILE_TMPDIR}/worker"
     cp "${BATS_TEST_DIRNAME}/road-runner/composer.json" "${BATS_FILE_TMPDIR}/worker/"
     if ! docker run --rm --pull never --name "image-contract-${CONTRACT_RUN_ID}-road-runner-packages" \
-        --label "image-contract.run=${CONTRACT_RUN_ID}" --user "$(id -u):$(id -g)" --env COMPOSER_HOME=/tmp/composer \
+        --label "image-contract.run=${CONTRACT_RUN_ID}" --user "$(id -u):$(id -g)" \
         --volume "${BATS_FILE_TMPDIR}/worker:/worker:Z" --workdir /worker --entrypoint composer "$IMAGE" \
         install --no-interaction --no-progress --prefer-dist --optimize-autoloader >"$log" 2>&1; then
         printf 'Cannot install the packages of the RoadRunner worker:\n' >&2
@@ -184,6 +184,16 @@ wait_for_stderr() {
 
     assert_json "$(http_get /site/index)" '.opcache == true and .ini["opcache.enable_cli"] == "1"
         and .ini.display_errors == "stderr"'
+}
+
+@test "dev: applies PHP_XDEBUG_START_WITH_REQUEST and PHP_XDEBUG_CONNECT_TIMEOUT_MS to the workers and docker exec" {
+    only_with_xdebug
+    start_worker_app PHP_XDEBUG_START_WITH_REQUEST=trigger PHP_XDEBUG_CONNECT_TIMEOUT_MS=50
+
+    assert_json "$(http_get /site/index)" '.ini["xdebug.start_with_request"] == "trigger"
+        and .ini["xdebug.connect_timeout_ms"] == "50"'
+    run -0 docker exec "$APP" php -r 'echo ini_get("xdebug.start_with_request"), " ", ini_get("xdebug.connect_timeout_ms");'
+    assert_equal "trigger 50" "$output" "docker exec"
 }
 
 @test "keeps serving when the application raises a PHP warning before its worker starts, and logs the warning" {

@@ -8,6 +8,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## v3.0.0 Under development
 
 - feat!: drop the `full` variant; `dev` is `prod` plus Xdebug and Node.js, other extensions are optional through `install-extensions`.
+- feat!: add Xdebug variables and FPM pool fallbacks, load `sockets` in every flavor, give any `--user` a home; drop `uploads` and the alias targets.
 
 ## v2.10.0 December 15, 2026
 

@@ -10,7 +10,7 @@ an application mounted at `/var/www/app`, unless a section names another flavor.
 installation is skipped when `vendor/` exists, even if a lockfile changed. Reconcile dependencies explicitly:
 
 ```bash
-docker exec -e COMPOSER_HOME=/tmp/app-composer app composer install --no-interaction --prefer-dist
+docker exec app composer install --no-interaction --prefer-dist
 docker exec app php yii help
 ```
 
@@ -35,8 +35,8 @@ beside a web container or in CI:
 
 ```bash
 docker run --rm --user "$(id -u):$(id -g)" -v "$PWD":/app ghcr.io/yii2-extensions/cli:8.5-debian-dev ./yii help
-docker run --rm --user "$(id -u):$(id -g)" -v "$PWD":/app -e COMPOSER_HOME=/tmp/composer \
-    ghcr.io/yii2-extensions/cli:8.5-debian-dev composer install --no-interaction --prefer-dist
+docker run --rm --user "$(id -u):$(id -g)" -v "$PWD":/app ghcr.io/yii2-extensions/cli:8.5-debian-dev \
+    composer install --no-interaction --prefer-dist
 docker run --rm -it ghcr.io/yii2-extensions/cli:8.5-debian-dev
 ```
 

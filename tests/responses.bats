@@ -50,6 +50,18 @@ cache_lifetime() {
     assert_json "$(http_get '/responses.php?error=1')" '. == {"response": "application", "error": "invalid input"}'
 }
 
+@test "names only Apache in its Server header and sends no X-Powered-By, even with PHP_EXPOSE=1" {
+    add_static_files
+    start_app PHP_EXPOSE=1
+    local path headers
+
+    for path in /site/index '/responses.php?error=1' /css/site.css /missing.css; do
+        headers="$(http_headers "$path")"
+        assert_equal Apache "$(header_values Server "$headers")" "Server header of ${path}"
+        assert_equal "" "$(header_values X-Powered-By "$headers")" "X-Powered-By header of ${path}"
+    done
+}
+
 @test "keeps the cookies the application sets, with their attributes" {
     start_app
 

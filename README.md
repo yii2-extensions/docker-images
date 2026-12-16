@@ -52,11 +52,10 @@ configured with environment variables.
 
 The `fpm`, `cli`, `road-runner` and `frankenphp` flavors use `/app`, `public/` and unprivileged ports. The `apache`
 flavor keeps `/var/www/app`, `web/` and ports 80 and 443 until a major release; `APP_BASE_DIR`, `APP_PUBLIC_DIR`,
-`APACHE_HTTP_PORT` and `APACHE_HTTPS_PORT` move them. The `fpm` and `cli` images of one release share their root
-filesystem layer, so a host that runs both pulls and stores it once; the `cli` image therefore also contains the PHP-FPM
-binary, which it never starts. The `road-runner` image has a root filesystem layer of its own, the same PHP build plus
-the `sockets` extension that the Composer packages of a RoadRunner worker require, and the `rr` binary in a second
-layer. The `frankenphp` image is built on the upstream
+`APACHE_HTTP_PORT` and `APACHE_HTTPS_PORT` move them. The `fpm`, `cli` and `road-runner` images of one release share
+their root filesystem layer, so a host that runs two of them pulls and stores it once; the `cli` and `road-runner`
+images therefore also contain the PHP-FPM binary, which they never start, and the `road-runner` image adds the `rr`
+binary in a second layer. The `frankenphp` image is built on the upstream
 [`dunglas/frankenphp`](https://hub.docker.com/r/dunglas/frankenphp) image, whose FrankenPHP binary is linked against a
 thread-safe (ZTS) PHP of the same version: its root filesystem layer holds that PHP, the same extensions and the binary.
 
@@ -297,7 +296,7 @@ The `road-runner` flavor runs [RoadRunner](https://roadrunner.dev/) in `/app`: i
 files of `public/` itself and passes every other request to PHP worker processes that start once and serve request after
 request. The application provides the worker: its entry script runs the RoadRunner worker loop, with the Composer
 packages `roadrunner/http` and a PSR-7 implementation such as `nyholm/psr7` (they require the `sockets` extension, which
-this flavor loads). With Docker Compose, from an application whose entry script `public/index.php` is such a worker:
+every flavor loads). With Docker Compose, from an application whose entry script `public/index.php` is such a worker:
 
 ```yaml
 services:
@@ -399,10 +398,10 @@ Every flavor has the two variants, with the same extensions, tools and PHP setti
 `prod` and adds Xdebug, Node.js and npm, with the development PHP settings. Other extensions, such as the Oracle and SQL
 Server drivers, are [optional](#optional-extensions).
 
-| Variant | PHP extensions                                                                    | Tools                     |
-| ------- | --------------------------------------------------------------------------------- | ------------------------- |
-| `prod`  | apcu, bcmath, gd, imagick, intl, opcache, pcntl, pdo_mysql, pdo_pgsql, redis, zip | Composer                  |
-| `dev`   | `prod` plus xdebug                                                                | Composer, Node.js 24, npm |
+| Variant | PHP extensions                                                                             | Tools                     |
+| ------- | ------------------------------------------------------------------------------------------ | ------------------------- |
+| `prod`  | apcu, bcmath, gd, imagick, intl, opcache, pcntl, pdo_mysql, pdo_pgsql, redis, sockets, zip | Composer                  |
+| `dev`   | `prod` plus xdebug                                                                         | Composer, Node.js 24, npm |
 
 - `prod`: OPcache without timestamp validation and with the tracing JIT, session cookies restricted to HTTPS
   (`session.cookie_secure`) and `SameSite=Strict`, `assert()` calls compiled out (`zend.assertions=-1`), no Composer
@@ -571,7 +570,7 @@ The images of every flavor contain neither the compiler toolchain nor the PHP so
 FROM ghcr.io/yii2-extensions/apache:8.5-debian-prod
 
 USER root
-RUN install-extensions amqp sockets
+RUN install-extensions amqp
 USER www-data
 ```
 
@@ -624,6 +623,15 @@ RUN apt-get update && apt-get install -y --no-install-recommends ghostscript && 
 USER www-data
 ```
 
+git is not included either. Composer needs it for packages from VCS repositories (`"type": "vcs"`) and for
+`--prefer-source`; add it the same way:
+
+```dockerfile
+USER root
+RUN apt-get update && apt-get install -y --no-install-recommends git && rm -rf /var/lib/apt/lists/*
+USER www-data
+```
+
 A derived image runs its own startup steps by copying shell scripts into `/etc/entrypoint.d`, which the image ships
 empty:
 
@@ -663,8 +671,20 @@ Version 3 contains breaking changes. Review each item before switching tags.
   `frankenphp` build outside `docker buildx bake` needs `--build-arg PHP_UPSTREAM=frankenphp`. The image contract tests
   read the same names.
 
-The `prod` images, the flavors, the tag scheme, every environment variable and the `build.type` labels (now `prod` or
-`dev`) keep their names and behavior.
+- **No `uploads` directory at startup.** The entrypoint creates `runtime` and the `assets` directory of the public
+  directory only; an application that keeps its uploads in `web/uploads` (or `public/uploads`) creates it or names it in
+  `CUSTOM_DIRECTORIES`.
+- **`PHP_FPM_ACCESS_LOG` of `apache` defaults to `/dev/null`.** PHP-FPM points its standard output to `/dev/null`, so
+  the earlier default `/proc/self/fd/1` already discarded its request log; set `/proc/self/fd/2` to write it to the
+  container log.
+- **`composer`, `npm` and `npx` give a user that cannot write its home a private one.** It is `/run/yii2/home/<uid>`
+  (see [Users and privileges](docs/configuration.md#users-and-privileges)); `/var/www/.npm` is gone, so a volume mounted
+  there no longer holds npm's cache, and the `-e COMPOSER_HOME=...` of earlier examples is no longer needed.
+- **Earlier bake target names removed.** `image-<php>-<variant>` and `digest-<php>-<variant>` are gone; build the
+  `apache` images with `image-apache-<php>-<variant>`.
+
+The `prod` images, the flavors, the tag scheme, the `build.type` labels (now `prod` or `dev`) and every environment
+variable keep their names and behavior, but the default of `PHP_FPM_ACCESS_LOG` in `apache`.
 
 ## Upgrading from v1
 
@@ -736,9 +756,9 @@ application test. No build command below publishes images; never use the `digest
 variants and tags. Adding a PHP version is one entry in its `PHP` variable; an entry whose `base` differs from `version`
 (a release candidate, such as `<version>-rc`) is experimental, excluded from the default group, built only by naming its
 targets and never published. `latest` follows the `LATEST_PHP` variable, not the newest version. Targets are named
-`image-<flavor>-<php>-<variant>`; the `apache` images also keep their earlier names, such as `image-8-5-dev`. One
-Dockerfile, `src/Dockerfile`, builds every flavor from the same PHP and extension stages, which start from the upstream
-FrankenPHP image for `frankenphp` (the `PHP_UPSTREAM` build argument that `docker-bake.hcl` passes).
+`image-<flavor>-<php>-<variant>`, such as `image-apache-8-5-dev`. One Dockerfile, `src/Dockerfile`, builds every flavor
+from the same PHP and extension stages, which start from the upstream FrankenPHP image for `frankenphp` (the
+`PHP_UPSTREAM` build argument that `docker-bake.hcl` passes).
 
 ```bash
 # Build every stable image (every flavor, PHP 8.3 to 8.6, all variants)
@@ -746,9 +766,6 @@ docker buildx bake
 
 # Build one image and load it into the local image store
 docker buildx bake image-fpm-8-5-dev --load
-
-# Build the apache image under its earlier target name
-docker buildx bake image-8-5-dev --load
 
 # Print every image target as JSON
 docker buildx bake --print image

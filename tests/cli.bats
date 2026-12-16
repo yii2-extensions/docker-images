@@ -75,12 +75,12 @@ start_command() {
     assert_equal 0 "$(grep -E -x '[0-9]+' <<<"$output")"
 }
 
-@test "creates runtime/, public/assets/ and public/uploads/ owned by the --user in a project bind-mounted at /app" {
+@test "creates runtime/ and public/assets/ owned by the --user in a project bind-mounted at /app, and no uploads/" {
     run -0 run_app -- true
 
     assert_owner "$(id -u)" "${APP_DIR}/runtime"
     assert_owner "$(id -u)" "${APP_DIR}/public/assets"
-    assert_owner "$(id -u)" "${APP_DIR}/public/uploads"
+    assert_missing "${APP_DIR}/public/uploads"
 }
 
 @test "runs no composer install at startup in any variant unless SKIP_COMPOSER_INSTALL is false" {

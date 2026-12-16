@@ -42,7 +42,7 @@ prepare_public_app() {
     assert_json "$(http_get /site/index)" '.fixture == "ok" and .uid == 33'
 }
 
-@test "prepares APP_BASE_DIR as the --user: runtime/, assets/ and uploads/ of APP_PUBLIC_DIR, Composer, migrations" {
+@test "prepares APP_BASE_DIR as the --user: runtime/, assets/ of APP_PUBLIC_DIR, Composer, migrations" {
     prepare_public_app
 
     APP_TARGET=/app run -0 run_app APP_BASE_DIR=/app APP_PUBLIC_DIR=public SKIP_COMPOSER_INSTALL=false \
@@ -50,13 +50,13 @@ prepare_public_app() {
 
     assert_owner "$(id -u)" "${APP_DIR}/runtime"
     assert_owner "$(id -u)" "${APP_DIR}/public/assets"
-    assert_owner "$(id -u)" "${APP_DIR}/public/uploads"
+    assert_missing "${APP_DIR}/public/uploads"
     assert_owner "$(id -u)" "${APP_DIR}/vendor/autoload.php"
     assert_contains "$output" "fixture yii migrate --interactive=0 (uid $(id -u))"
     assert_missing "${APP_DIR}/web"
 }
 
-@test "prepares APP_BASE_DIR as www-data by default: runtime/, assets/ and uploads/ of APP_PUBLIC_DIR, Composer, migrations" {
+@test "prepares APP_BASE_DIR as www-data by default: runtime/, assets/ of APP_PUBLIC_DIR, Composer, migrations" {
     share_app
     prepare_public_app
 
@@ -65,7 +65,7 @@ prepare_public_app() {
 
     assert_owner 33 "${APP_DIR}/runtime"
     assert_owner 33 "${APP_DIR}/public/assets"
-    assert_owner 33 "${APP_DIR}/public/uploads"
+    assert_missing "${APP_DIR}/public/uploads"
     assert_owner 33 "${APP_DIR}/vendor/autoload.php"
     assert_contains "$output" "fixture yii migrate --interactive=0 (uid 33)"
     assert_missing "${APP_DIR}/web"

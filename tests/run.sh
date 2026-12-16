@@ -31,6 +31,8 @@
 #                            current Docker context)
 #   CONTRACT_WEB_IMAGE       nginx image of the web tier in front of an fpm image (default: the digest-pinned
 #                            nginx/nginx-unprivileged image below)
+#   CONTRACT_OPTIONAL_EXTENSIONS
+#                            extensions extending.bats installs in a derived image instead of tidy and yaml
 #
 # Every container, network and derived image the tests create is named image-contract-<run id>-... and removed after
 # its test; an interrupted run is cleaned up on exit by the same run id.

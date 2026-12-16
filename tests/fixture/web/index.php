@@ -61,6 +61,8 @@ echo json_encode(
             'opcache.validate_timestamps' => ini_get('opcache.validate_timestamps'),
             'session.cookie_samesite' => ini_get('session.cookie_samesite'),
             'session.cookie_secure' => ini_get('session.cookie_secure'),
+            'xdebug.connect_timeout_ms' => ini_get('xdebug.connect_timeout_ms'),
+            'xdebug.start_with_request' => ini_get('xdebug.start_with_request'),
         ],
     ],
     JSON_THROW_ON_ERROR,

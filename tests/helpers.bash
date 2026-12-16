@@ -556,6 +556,15 @@ only_for_variants() {
     skip "applies to ${variants// / and } only"
 }
 
+# Usage: only_with_xdebug
+# Skips the test unless the image loads Xdebug: dev, with xdebug in PHP_EXTENSIONS_DEV (default xdebug).
+only_with_xdebug() {
+    only_for_variants dev
+    if [[ ! " ${PHP_EXTENSIONS_DEV-xdebug} " =~ [[:space:]]xdebug[[:space:]-] ]]; then
+        skip "applies to images with Xdebug only"
+    fi
+}
+
 # Usage: only_for_flavors <flavor>...
 # Skips the test unless the image is one of the flavors.
 only_for_flavors() {
