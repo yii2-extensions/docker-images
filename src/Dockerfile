@@ -21,7 +21,8 @@
 #   apache-packages                               Apache and supervisord on top of the extensions
 #   apache-json                                   native JSON log module, compiled against that Apache
 #   apache-rootfs                                 apache root filesystem: toolchain and Apache SDK purged, verified
-#   frankenphp-rootfs                             frankenphp root filesystem: toolchain purged, file capability removed
+#   frankenphp-rootfs                             frankenphp root filesystem: php-rootfs, file capability removed
+#   php-files                                     PHP configuration and scripts that every flavor copies alike
 #   php-env -> fpm-env                            environment and labels shared by the flavors (metadata, no layer)
 #   apache, fpm, cli, road-runner, frankenphp     the root filesystem as one layer, then small configuration layers
 #   final                                         default target of a plain docker build: the apache image
@@ -154,7 +155,7 @@ FROM ext-${BUILD_TYPE} AS php-rootfs
 ARG BUILD_TYPE
 ARG DEBIAN_FRONTEND=noninteractive
 
-# Layer 07: tini, the init process the cli and road-runner flavors run their process under (signals, orphaned processes)
+# Layer 07: tini, the init process of the cli, road-runner and frankenphp flavors (signals, orphaned processes)
 RUN apt-get update && apt-get install -y --no-install-recommends tini \
     && apt-get clean \
     && rm -rf /var/lib/apt/lists/*
@@ -230,29 +231,11 @@ RUN --mount=type=bind,source=src/script/rootfs.sh,target=/mnt/rootfs \
     bash /mnt/rootfs verify
 
 #==============================================================================
-# Root filesystem of the frankenphp flavor: the extension stages on the FrankenPHP image (PHP_UPSTREAM=frankenphp)
+# Root filesystem of the frankenphp flavor: php-rootfs on the FrankenPHP image (PHP_UPSTREAM=frankenphp)
 #==============================================================================
-FROM ext-${BUILD_TYPE} AS frankenphp-rootfs
+FROM php-rootfs AS frankenphp-rootfs
 
-ARG BUILD_TYPE
-ARG DEBIAN_FRONTEND=noninteractive
-
-# Layer 07: tini, the init process FrankenPHP and the commands run under (signals, orphaned processes)
-RUN apt-get update && apt-get install -y --no-install-recommends tini \
-    && apt-get clean \
-    && rm -rf /var/lib/apt/lists/*
-
-# Layer 08: Remove the compiler toolchain and PHP sources, and record the upstream PHP source
-RUN --mount=type=bind,source=src/script/rootfs.sh,target=/mnt/rootfs \
-    --mount=type=bind,source=src/script/install-extensions.sh,target=/mnt/install-extensions \
-    bash /mnt/rootfs purge
-
-# Layer 09: Integrity gate, fails the build when the purge broke a binary, an extension or PHP itself
-RUN --mount=type=bind,source=src/script/rootfs.sh,target=/mnt/rootfs \
-    --mount=type=bind,source=src/script/install-extensions.sh,target=/mnt/install-extensions \
-    bash /mnt/rootfs verify
-
-# Layer 10: FrankenPHP without the file capability cap_net_bind_service, which upstream adds so that a non-root user
+# Layer 11: FrankenPHP without the file capability cap_net_bind_service, which upstream adds so that a non-root user
 # can bind ports 80 and 443: with it the kernel refuses to run the binary under --cap-drop ALL or no-new-privileges,
 # and the image listens on port 8080. Removed here, in the stage the image copies as one layer, it costs no copy of
 # the 60 MB binary. Then the upstream files this image replaces or does not use: its Caddyfile, its demo application
@@ -266,17 +249,23 @@ RUN if [ ! -x /usr/local/bin/frankenphp ]; then \
     && frankenphp version \
     && rm -rf /app/public /config /data /etc/frankenphp/Caddyfile
 
-# Layer 11: Directories, as in php-rootfs
-RUN install -d -o www-data -g www-data /var/www/.composer /var/www/.composer/cache /app \
-    && install -d -m 1777 /run/yii2 \
-    && install -d -m 0755 /etc/entrypoint.d \
-    && for tool in composer npm npx; do \
-        if [ -e "/usr/local/bin/${tool}" ]; then ln -s ../lib/yii2-docker/yii2-home "/usr/local/sbin/${tool}"; fi; \
-    done
+#==============================================================================
+# Files of every flavor: the PHP configuration of every process and of the variant, the entrypoint, yii2-home and the
+# extension installer
+#==============================================================================
+FROM scratch AS php-files
+
+ARG BUILD_TYPE
+
+COPY src/etc/php/common.ini /usr/local/etc/php/conf.d/98-common.ini
+COPY src/etc/php/${BUILD_TYPE}.ini /usr/local/etc/php/conf.d/99-app.ini
+COPY --chmod=0755 src/script/entrypoint.sh /usr/local/bin/entrypoint
+COPY --chmod=0755 src/script/home.sh /usr/local/lib/yii2-docker/yii2-home
+COPY --chmod=0755 src/script/install-extensions.sh /usr/local/bin/install-extensions
 
 #==============================================================================
-# Environment and labels shared by the flavors (no layer: each flavor starts from one of these, then copies its root
-# filesystem as its first layer)
+# Environment, labels and entrypoint shared by the flavors (no layer: each flavor starts from one of these, then copies
+# its root filesystem as its first layer)
 #==============================================================================
 FROM scratch AS php-env
 
@@ -309,6 +298,8 @@ LABEL io.github.yii2-extensions.build.type="${BUILD_TYPE}" \
     org.opencontainers.image.source="https://github.com/yii2-extensions/docker-images" \
     org.opencontainers.image.vendor="yii2-extensions"
 
+ENTRYPOINT ["entrypoint"]
+
 FROM php-env AS fpm-env
 
 # The pages of the PHP-FPM pool (php-fpm.d/zz-docker.conf) shared by the apache and fpm flavors, which the health check
@@ -329,6 +320,7 @@ ARG PHP_VERSION
 # Layer 01: Root filesystem as one layer, rebuilt only when the base image, packages or extensions change
 # hadolint ignore=DL3067
 COPY --from=apache-rootfs / /
+COPY --from=php-files /usr/local/ /usr/local/
 
 # Environment variables (declared before the configuration layers, apache2ctl configtest reads them)
 ENV SERVICE_TYPE=apache-fpm \
@@ -372,21 +364,15 @@ ENV SERVICE_TYPE=apache-fpm \
 COPY src/etc/apache2/ /etc/apache2/
 COPY --from=apache-json /out/mod_yii2_log_json.so /usr/lib/apache2/modules/mod_yii2_log_json.so
 COPY src/etc/php-fpm.d/ /usr/local/etc/php-fpm.d/
-COPY src/etc/php/common.ini /usr/local/etc/php/conf.d/98-common.ini
-COPY src/etc/php/${BUILD_TYPE}.ini /usr/local/etc/php/conf.d/99-app.ini
 COPY src/etc/php/server.ini /usr/local/etc/php/server.d/
 COPY src/supervisor/supervisord.conf /etc/supervisor/
 COPY src/supervisor/conf.d/ /etc/supervisor/conf.d/
 
-# Layer 03: Entrypoint with its library, health script, PHP-FPM runner, healthcheck command, extension installer and
-# yii2-home
+# Layer 03: Entrypoint library, health script, PHP-FPM runner and healthcheck command
 COPY src/script/common/ src/flavor/apache/common/ /usr/local/lib/yii2-docker/common/
 COPY src/script/health/ /usr/local/lib/yii2-docker/health/
 COPY --chmod=0755 src/script/php-fpm.sh /usr/local/lib/yii2-docker/yii2-php-fpm
-COPY --chmod=0755 src/script/entrypoint.sh /usr/local/bin/entrypoint
-COPY --chmod=0755 src/script/home.sh /usr/local/lib/yii2-docker/yii2-home
 COPY --chmod=0755 src/script/healthcheck.sh /usr/local/bin/healthcheck
-COPY --chmod=0755 src/script/install-extensions.sh /usr/local/bin/install-extensions
 
 # Layer 04: Directories, then an explicit list of Apache modules, configurations and sites
 # /run/yii2 holds the runtime state; the entrypoint creates its content at every start for the running user, so it is
@@ -443,8 +429,6 @@ HEALTHCHECK --interval=30s --timeout=5s --start-period=40s --start-interval=1s -
 # (SIGQUIT), within Docker's default 10-second grace period. A command given to docker run receives SIGTERM itself.
 STOPSIGNAL SIGTERM
 
-ENTRYPOINT ["entrypoint"]
-
 #==============================================================================
 # fpm: PHP-FPM alone, FastCGI on port 9000 for a web server in another container
 #==============================================================================
@@ -456,24 +440,20 @@ ARG PHP_VERSION
 # Layer 01: Root filesystem as one layer, the same as the cli flavor's
 # hadolint ignore=DL3067
 COPY --from=php-rootfs / /
+COPY --from=php-files /usr/local/ /usr/local/
 
 # Application directory and its public directory, relative to it
 ENV APP_BASE_DIR=/app \
     APP_PUBLIC_DIR=public
 
 # Layer 02: PHP-FPM pool (the apache flavor's, then the listener, request log and stop timeout of this flavor) and PHP
-# configuration (of every process, of the variant, then of the requests, in a directory only PHP-FPM scans)
+# configuration of the requests, in a directory only PHP-FPM scans
 COPY src/etc/php-fpm.d/ src/flavor/fpm/php-fpm.d/ /usr/local/etc/php-fpm.d/
-COPY src/etc/php/common.ini /usr/local/etc/php/conf.d/98-common.ini
-COPY src/etc/php/${BUILD_TYPE}.ini /usr/local/etc/php/conf.d/99-app.ini
 COPY src/etc/php/server.ini /usr/local/etc/php/server.d/
 
-# Layer 03: Entrypoint with its library, healthcheck command, extension installer and yii2-home
+# Layer 03: Entrypoint library and healthcheck command
 COPY src/script/common/ src/flavor/fpm/common/ /usr/local/lib/yii2-docker/common/
-COPY --chmod=0755 src/script/entrypoint.sh /usr/local/bin/entrypoint
-COPY --chmod=0755 src/script/home.sh /usr/local/lib/yii2-docker/yii2-home
 COPY --chmod=0755 src/flavor/fpm/healthcheck.php /usr/local/bin/healthcheck
-COPY --chmod=0755 src/script/install-extensions.sh /usr/local/bin/install-extensions
 
 LABEL io.github.yii2-extensions.flavor="fpm" \
     org.opencontainers.image.description="Debian Trixie + PHP ${PHP_VERSION} FPM for Yii2 applications behind a separate web server. Build type: ${BUILD_TYPE}" \
@@ -497,8 +477,6 @@ HEALTHCHECK --interval=30s --timeout=5s --start-period=40s --start-interval=1s -
 # run receives SIGQUIT itself.
 STOPSIGNAL SIGQUIT
 
-ENTRYPOINT ["entrypoint"]
-
 #==============================================================================
 # cli: PHP command line for console commands, queue workers and CI
 #==============================================================================
@@ -510,20 +488,14 @@ ARG PHP_VERSION
 # Layer 01: Root filesystem as one layer, the same as the fpm flavor's (it holds PHP-FPM, which this flavor never runs)
 # hadolint ignore=DL3067
 COPY --from=php-rootfs / /
+COPY --from=php-files /usr/local/ /usr/local/
 
 # Application directory and its public directory, relative to it
 ENV APP_BASE_DIR=/app \
     APP_PUBLIC_DIR=public
 
-# Layer 02: PHP configuration (of every process, then of the variant)
-COPY src/etc/php/common.ini /usr/local/etc/php/conf.d/98-common.ini
-COPY src/etc/php/${BUILD_TYPE}.ini /usr/local/etc/php/conf.d/99-app.ini
-
-# Layer 03: Entrypoint with its library, extension installer and yii2-home
+# Layer 02: Entrypoint library
 COPY src/script/common/ src/flavor/cli/common/ /usr/local/lib/yii2-docker/common/
-COPY --chmod=0755 src/script/entrypoint.sh /usr/local/bin/entrypoint
-COPY --chmod=0755 src/script/home.sh /usr/local/lib/yii2-docker/yii2-home
-COPY --chmod=0755 src/script/install-extensions.sh /usr/local/bin/install-extensions
 
 LABEL io.github.yii2-extensions.flavor="cli" \
     org.opencontainers.image.description="Debian Trixie + PHP ${PHP_VERSION} CLI for Yii2 console commands, queue workers and CI. Build type: ${BUILD_TYPE}" \
@@ -538,8 +510,6 @@ USER www-data
 
 # tini, the container's main process, passes SIGTERM on to the command (src/flavor/cli/common/30-cli.sh)
 STOPSIGNAL SIGTERM
-
-ENTRYPOINT ["entrypoint"]
 
 # The interactive PHP shell with docker run -it; without a terminal it reads nothing and exits
 CMD ["php", "-a"]
@@ -556,6 +526,7 @@ ARG ROADRUNNER_VERSION
 # Layer 01: Root filesystem as one layer, the same as the fpm and cli flavors'
 # hadolint ignore=DL3067
 COPY --from=php-rootfs / /
+COPY --from=php-files /usr/local/ /usr/local/
 
 # Layer 02: RoadRunner, its own layer so that a RoadRunner update leaves the root filesystem layer as it is
 COPY --from=roadrunner /usr/bin/rr /usr/local/bin/rr
@@ -572,21 +543,16 @@ ENV APP_BASE_DIR=/app \
     ROADRUNNER_GRACE_PERIOD=5 \
     ROADRUNNER_LOG_MODE=production
 
-# Layer 03: PHP configuration (of every process and of the variant, then of the requests in a directory only the workers
-# scan, ending with the flavor's: PHP errors go to standard error, because standard output of a worker is its protocol
-# with RoadRunner) and the RoadRunner configuration of an application without one
-COPY src/etc/php/common.ini /usr/local/etc/php/conf.d/98-common.ini
-COPY src/etc/php/${BUILD_TYPE}.ini /usr/local/etc/php/conf.d/99-app.ini
+# Layer 03: PHP configuration of the requests, in a directory only the workers scan, ending with the flavor's (PHP errors
+# go to standard error, because standard output of a worker is its protocol with RoadRunner), and the RoadRunner
+# configuration of an application without one
 COPY src/etc/php/server.ini src/flavor/road-runner/php/zz-road-runner.ini /usr/local/etc/php/server.d/
 COPY src/flavor/road-runner/rr.yaml /etc/rr.yaml
 
-# Layer 04: Entrypoint with its library, healthcheck command, extension installer and yii2-home, then the script that
-# runs RoadRunner and bounds its stop (ROADRUNNER_STOP_TIMEOUT, which defaults to ROADRUNNER_GRACE_PERIOD plus two)
+# Layer 04: Entrypoint library and healthcheck command, then the script that runs RoadRunner and bounds its stop
+# (ROADRUNNER_STOP_TIMEOUT, which defaults to ROADRUNNER_GRACE_PERIOD plus two)
 COPY src/script/common/ src/flavor/road-runner/common/ /usr/local/lib/yii2-docker/common/
-COPY --chmod=0755 src/script/entrypoint.sh /usr/local/bin/entrypoint
-COPY --chmod=0755 src/script/home.sh /usr/local/lib/yii2-docker/yii2-home
 COPY --chmod=0755 src/flavor/road-runner/healthcheck.php /usr/local/bin/healthcheck
-COPY --chmod=0755 src/script/install-extensions.sh /usr/local/bin/install-extensions
 COPY --chmod=0755 src/flavor/road-runner/roadrunner.sh /usr/local/lib/yii2-docker/yii2-roadrunner
 
 LABEL io.github.yii2-extensions.flavor="road-runner" \
@@ -615,8 +581,6 @@ HEALTHCHECK --interval=30s --timeout=5s --start-period=40s --start-interval=1s -
 # period. A command given to docker run gets SIGTERM itself.
 STOPSIGNAL SIGTERM
 
-ENTRYPOINT ["entrypoint"]
-
 #==============================================================================
 # frankenphp: FrankenPHP serving HTTP on port 8080, in classic or worker mode
 #==============================================================================
@@ -630,6 +594,7 @@ ARG PHP_VERSION
 # Layer 01: Root filesystem as one layer: PHP, the extensions and the FrankenPHP binary of the upstream image
 # hadolint ignore=DL3067
 COPY --from=frankenphp-rootfs / /
+COPY --from=php-files /usr/local/ /usr/local/
 
 # The upstream environment FrankenPHP needs, which the flattening dropped: Go's cgo pointer check off, as upstream
 # sets it, and the Caddy state directories, in /tmp, which every user can write (the autosaved configuration, the
@@ -651,20 +616,15 @@ ENV APP_BASE_DIR=/app \
     FRANKENPHP_ADMIN_ADDRESS=off \
     FRANKENPHP_STOP_TIMEOUT=7
 
-# Layer 02: PHP configuration (of every process and of the variant, then the settings of the requests FrankenPHP serves,
-# in a directory only FrankenPHP scans) and the Caddyfile of an application without one
-COPY src/etc/php/common.ini /usr/local/etc/php/conf.d/98-common.ini
-COPY src/etc/php/${BUILD_TYPE}.ini /usr/local/etc/php/conf.d/99-app.ini
+# Layer 02: PHP configuration of the requests FrankenPHP serves, in a directory only FrankenPHP scans, and the Caddyfile
+# of an application without one
 COPY src/etc/php/server.ini src/flavor/frankenphp/php/zz-frankenphp.ini /usr/local/etc/php/server.d/
 COPY src/flavor/frankenphp/Caddyfile /etc/frankenphp/Caddyfile
 
-# Layer 03: Entrypoint with its library, healthcheck command, extension installer and yii2-home, then the script that
-# runs FrankenPHP and bounds its stop (FRANKENPHP_STOP_TIMEOUT)
+# Layer 03: Entrypoint library and healthcheck command, then the script that runs FrankenPHP and bounds its stop
+# (FRANKENPHP_STOP_TIMEOUT)
 COPY src/script/common/ src/flavor/frankenphp/common/ /usr/local/lib/yii2-docker/common/
-COPY --chmod=0755 src/script/entrypoint.sh /usr/local/bin/entrypoint
-COPY --chmod=0755 src/script/home.sh /usr/local/lib/yii2-docker/yii2-home
 COPY --chmod=0755 src/flavor/frankenphp/healthcheck.php /usr/local/bin/healthcheck
-COPY --chmod=0755 src/script/install-extensions.sh /usr/local/bin/install-extensions
 COPY --chmod=0755 src/flavor/frankenphp/frankenphp.sh /usr/local/lib/yii2-docker/yii2-frankenphp
 
 LABEL io.github.yii2-extensions.flavor="frankenphp" \
@@ -693,8 +653,6 @@ HEALTHCHECK --interval=30s --timeout=5s --start-period=40s --start-interval=1s -
 # container exits with 143, within Docker's default 10-second grace period. A command given to docker run gets SIGTERM
 # itself.
 STOPSIGNAL SIGTERM
-
-ENTRYPOINT ["entrypoint"]
 
 #==============================================================================
 # Final Stage (default target of a plain docker build)

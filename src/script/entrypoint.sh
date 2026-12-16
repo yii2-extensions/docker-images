@@ -10,6 +10,10 @@ set -euo pipefail
 # image's own process when no command is given) and flavor_exec (a command).
 #==============================================================================
 
+# Steps a flavor may leave out; its 30-<flavor>.sh, loaded below, defines the ones it has
+flavor_environment() { :; }
+flavor_configure() { :; }
+
 # Load common functionalities
 for script in /usr/local/lib/yii2-docker/common/*.sh; do
     source "$script"

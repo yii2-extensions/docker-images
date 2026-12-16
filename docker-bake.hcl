@@ -122,9 +122,10 @@ function "slug" {
   result = "${replace(php.version, ".", "-")}-${variant}"
 }
 
-# Build arguments of a PHP version and variant.
+# Build arguments of an image: those of its PHP version and variant, the RoadRunner release of road-runner, and the
+# FrankenPHP release of frankenphp with the upstream image its extension stages start from.
 function "build_args" {
-  params = [php, variant]
+  params = [flavor, php, variant]
   result = merge(
     {
       BUILD_TYPE   = variant
@@ -132,14 +133,6 @@ function "build_args" {
       PHP_BASE_TAG = php.base
     },
     php.args,
-  )
-}
-
-# Build arguments of a flavor beyond those of its PHP version and variant: the RoadRunner release of road-runner, the
-# FrankenPHP release of frankenphp and the upstream image its extension stages start from.
-function "flavor_args" {
-  params = [flavor]
-  result = merge(
     flavor == "road-runner" ? { ROADRUNNER_VERSION = ROADRUNNER_VERSION } : {},
     flavor == "frankenphp" ? { FRANKENPHP_VERSION = FRANKENPHP_VERSION, PHP_UPSTREAM = "frankenphp" } : {},
   )
@@ -191,7 +184,7 @@ target "image" {
     variant = VARIANTS
   }
   target = flavor
-  args   = merge(build_args(php, variant), flavor_args(flavor))
+  args   = build_args(flavor, php, variant)
   tags   = image_tags(flavor, php, variant)
 }
 
@@ -205,7 +198,7 @@ target "digest" {
     variant = VARIANTS
   }
   target = flavor
-  args   = merge(build_args(php, variant), flavor_args(flavor))
+  args   = build_args(flavor, php, variant)
   output = digest_output(flavor)
 }
 

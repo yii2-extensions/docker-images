@@ -102,24 +102,6 @@ server_users() {
         sort -u
 }
 
-# Prints what APP wrote to standard error.
-container_stderr() {
-    { docker logs "$APP" >/dev/null; } 2>&1
-}
-
-# Usage: wait_for_stderr <text>
-# Waits up to 10 seconds until APP wrote the text to standard error.
-wait_for_stderr() {
-    local deadline=$((SECONDS + 10))
-    until container_stderr | grep -qF -- "$1"; do
-        if ((SECONDS >= deadline)); then
-            printf 'Not on standard error within 10 seconds: %s\n' "$1" >&2
-            return 1
-        fi
-        sleep 0.25
-    done
-}
-
 # Usage: start_serving_on <port> [NAME=value | docker run option]...
 # Starts the image like start_app, as the host user with the application mounted at /app, without waiting for its
 # health check: publishes the container port on loopback, sets APP and HTTP_URL, and waits up to 30 seconds until the

@@ -15,16 +15,6 @@
 # Entry points of the flavor, called by the entrypoint in this order
 #------------------------------------------------------------------------------
 
-# Prepares the environment before anything is logged: nothing for the command line.
-flavor_environment() {
-    :
-}
-
-# Configures the flavor after the application directories exist: nothing for the command line.
-flavor_configure() {
-    :
-}
-
 # Without a command, which only an empty CMD gives, starts the interactive PHP shell like the image's CMD.
 flavor_start() {
     flavor_exec php -a
