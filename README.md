@@ -102,8 +102,8 @@ RUN composer install --no-dev --optimize-autoloader --no-interaction --no-progre
   filesystem; see [users and privileges](docs/users.md).
 - **Health checks and clean stops.** Every server flavor has a `HEALTHCHECK`, and `docker stop` lets the requests in
   flight finish within the default 10-second grace period; see [health checks and stopping](docs/stopping.md).
-- **The same PHP everywhere.** apcu, bcmath, gd, imagick, intl, opcache, pcntl, pdo*mysql, pdo_pgsql, redis, sockets and
-  zip in every flavor, and one set of `PHP*\*` variables for every server; see [PHP](docs/php.md).
+- **The same PHP everywhere.** apcu, bcmath, gd, imagick, intl, opcache, pcntl, `pdo_mysql`, `pdo_pgsql`, redis, sockets
+  and zip in every flavor, and one set of `PHP_*` variables for every server; see [PHP](docs/php.md).
 - **Small images you can extend.** No compiler toolchain in the image; `install-extensions` adds an extension to a
   derived image in one step, the Oracle and SQL Server drivers included; see [extensions](docs/extensions.md).
 - **A verifiable supply chain.** Every published image is signed with cosign and carries an SBOM and a SLSA provenance
