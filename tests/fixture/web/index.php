@@ -7,7 +7,8 @@ declare(strict_types=1);
 // report of what the image contract tests check: the request as PHP saw it, the user that ran it, the environment and
 // the effective settings. `/slow` runs slow.php through it, for a web server that executes the entry script only, and
 // `?warn=NAME` raises the PHP warning "fixture warning NAME" first, to find it in the error log; with
-// `?display_errors=0` it first turns display_errors off, as Yii's error handler does.
+// `?display_errors=0` it first turns display_errors off, as Yii's error handler does. `?session=1` starts a PHP session
+// and reports whether PHP stored it.
 
 if (strtok($_SERVER['REQUEST_URI'] ?? '', '?') === '/slow') {
     require __DIR__ . '/slow.php';
@@ -25,6 +26,15 @@ if (preg_match('/^[a-z0-9-]{1,64}$/', $warning) === 1) {
     trigger_error("fixture warning {$warning}", E_USER_WARNING);
 }
 
+$session = null;
+
+if (($_GET['session'] ?? '') === '1') {
+    $session = ['started' => session_start()];
+    $_SESSION['fixture'] = 'ok';
+    $session['written'] = session_write_close();
+    $session['save_path'] = session_save_path();
+}
+
 header('Content-Type: application/json; charset=utf-8');
 
 // The shell functions of the image's default PHP_DISABLE_FUNCTIONS, reported as available or not
@@ -40,6 +50,7 @@ echo json_encode(
         'script_name' => $_SERVER['SCRIPT_NAME'] ?? '',
         'https' => ($_SERVER['HTTPS'] ?? '') === 'on',
         'uid' => posix_geteuid(),
+        'session' => $session,
         'exec_available' => function_exists('exec'),
         'shell_functions_available' => array_combine($shellFunctions, array_map('function_exists', $shellFunctions)),
         'constants' => [

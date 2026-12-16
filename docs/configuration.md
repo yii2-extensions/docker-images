@@ -57,18 +57,18 @@ root, so custom programs in `/etc/supervisor/conf.d` of the `apache` flavor only
 | `/run/yii2/php`        | PHP-FPM socket                                                                 | `apache`        |
 | `/run/yii2/supervisor` | `supervisord` pid file and control socket                                      | `apache`        |
 | `/run/yii2/ssl`        | Generated self-signed certificate and key                                      | `apache`        |
-| `/run/yii2/sessions`   | PHP sessions (`PHP_SESSION_PATH`)                                              | `apache`, `fpm` |
+| `/run/yii2/sessions`   | PHP sessions (`PHP_SESSION_PATH`)                                              | every server    |
 | `/run/yii2/tmp`        | PHP upload and temporary files                                                 | `apache`, `fpm` |
 | `/run/yii2/home/<uid>` | Home of one user for `composer`, `npm` and `npx` (see below)                   | every flavor    |
 
 The entrypoint creates the directories of its flavor at every start for the running user; in root mode they belong to
 root, except `sessions` and `tmp`, which belong to `www-data`, and `home`, which every user can add its own directory
-to. The private homes are created on first use (see below). Apart from them the `cli`, `road-runner` and `frankenphp`
-flavors keep no state there: the command line uses `/tmp`, RoadRunner talks to its workers through pipes, and FrankenPHP
-keeps Caddy's state and PHP's temporary files and sessions in `/tmp`. `/etc/apache2/envvars` sources `runtime.env` only
-when the calling user owns it, so run `docker exec` as the container user (the default) to get the same Apache
-configuration. In root mode nothing that root sources, executes or loads as configuration is writable by `www-data`; in
-the non-root modes no process can become root.
+to. The private homes are created on first use (see below). Apart from them and the sessions of `road-runner` and
+`frankenphp`, the `cli`, `road-runner` and `frankenphp` flavors keep no state there: the command line uses `/tmp`,
+RoadRunner talks to its workers through pipes, and FrankenPHP keeps Caddy's state and PHP's temporary files in `/tmp`.
+`/etc/apache2/envvars` sources `runtime.env` only when the calling user owns it, so run `docker exec` as the container
+user (the default) to get the same Apache configuration. In root mode nothing that root sources, executes or loads as
+configuration is writable by `www-data`; in the non-root modes no process can become root.
 
 In the `apache` flavor `supervisord` logs one `CRIT` line at startup,
 `Server 'unix_http_server' running without any HTTP authentication checking`: its control socket,
@@ -104,8 +104,9 @@ every address, its admin API nowhere by default.
 
 The `frankenphp` flavor runs as any user with no capability and with `no-new-privileges`
 (`--cap-drop ALL --security-opt no-new-privileges`), because the image removes the file capability that upstream gives
-the FrankenPHP binary to bind ports below 1024; with a read-only root filesystem it needs `--tmpfs /tmp` only. Root mode
-needs the capabilities that let root hand FrankenPHP to `www-data`.
+the FrankenPHP binary to bind ports below 1024; with a read-only root filesystem it needs `--tmpfs /tmp` and
+`--tmpfs /run/yii2:mode=1777` (the PHP sessions), as the other servers do. Root mode needs the capabilities that let
+root hand FrankenPHP to `www-data`.
 
 ## Application directory
 
@@ -401,8 +402,9 @@ variant's settings nor the application affect it.
 
 The entrypoint stops with a remedy when `PHP_FPM_PING_PATH` is empty or not such a path, because the health check
 depends on it (the length bound keeps the health check's FastCGI request, which names the path three times, well within
-one record), and restores the default when the variable is removed from the container environment. The `cli` flavor has
-no `HEALTHCHECK`: a command has nothing to probe.
+one record). Its default is an image variable, which the health check reads too, so a variable removed from the
+container environment (`-e PHP_FPM_PING_PATH` while it is unset on the host) is empty and stops the start. The `cli`
+flavor has no `HEALTHCHECK`: a command has nothing to probe.
 
 ## RoadRunner
 
@@ -481,12 +483,14 @@ variables are not set, but a string that combines `${A}` with `${B:-default}` ex
 
 **Workers.** A worker's standard output is its protocol with RoadRunner: anything else PHP prints there, such as a
 warning raised before the worker loop starts, ends the worker and, while RoadRunner starts, RoadRunner itself
-(`validation failed on the message sent to STDOUT`). The image therefore adds `zz-road-runner.ini` after the variant's
-settings, with `display_errors = stderr`, in every variant: PHP errors reach RoadRunner's log, which writes what a
-worker prints on standard error as `INFO` lines of the `server` logger. OPcache runs in the workers too
-(`opcache.enable_cli` is on in every variant). A worker that exits while RoadRunner starts makes RoadRunner, and the
-container, exit with status 1; a worker that fails later is replaced, and while none can start the health check fails.
-The workers keep the application in memory between requests, so code changes need a restart of the container.
+(`validation failed on the message sent to STDOUT`). The workers read the PHP settings of the requests (see
+[PHP](#php)), which the entrypoint adds for RoadRunner only, then `zz-road-runner.ini`, which turns `display_errors` off
+in every variant: PHP logs each error on standard error (`PHP_LOG_ERRORS`, `PHP_ERROR_LOG`), and RoadRunner writes what
+a worker prints there as `INFO` lines of the `server` logger. A command, `docker exec` included, keeps the command
+line's settings. OPcache runs in the workers too (`opcache.enable_cli` is on in every variant). A worker that exits
+while RoadRunner starts makes RoadRunner, and the container, exit with status 1; a worker that fails later is replaced,
+and while none can start the health check fails. The workers keep the application in memory between requests, so code
+changes need a restart of the container.
 
 **Health check.** The `healthcheck` command, which the Docker `HEALTHCHECK` runs with the timing of the other flavors,
 asks the status plugin on `ROADRUNNER_STATUS_ADDRESS` (a wildcard host on loopback) for `HEALTHCHECK_PATH`, by default
@@ -673,22 +677,17 @@ the image does not turn that on. Xdebug 3.5 in the `dev` variant debugs a worker
 (Xdebug 3.6 changes that); debug in the classic mode. `FRANKENPHP_MAX_REQUESTS` recycles a worker after that many
 requests, against memory that the application leaks; FrankenPHP marks the setting experimental.
 
-**PHP settings.** The variant's `php.ini` settings apply as in the other flavors, then
-`/usr/local/etc/php/frankenphp.d/zz-frankenphp.ini`, which only FrankenPHP reads (the entrypoint adds the directory to
-`PHP_INI_SCAN_DIR` for it), so a command given to `docker run` or `docker exec` keeps the variant's settings. That file
-applies the `PHP_*` variables of the [PHP](#php) section that have a meaning here, with the defaults of the `apache` and
-`fpm` flavors: `PHP_ALLOW_URL_FOPEN`, `PHP_ALLOW_URL_INCLUDE`, `PHP_DATE_TIMEZONE`, `PHP_DISABLE_FUNCTIONS`,
-`PHP_DISPLAY_ERRORS`, `PHP_ERROR_REPORTING`, `PHP_EXPOSE`, `PHP_MAX_EXECUTION_TIME`, `PHP_MAX_FILE_UPLOADS`,
-`PHP_MAX_INPUT_TIME`, `PHP_MAX_INPUT_VARS`, `PHP_MEMORY_LIMIT`, `PHP_POST_MAX_SIZE` and `PHP_UPLOAD_MAX_FILESIZE`; it
-logs PHP errors (`log_errors`), which FrankenPHP writes to Caddy's log. `PHP_DISPLAY_STARTUP_ERRORS`, `PHP_ERROR_LOG`,
-`PHP_LOG_ERRORS`, `PHP_SESSION_HANDLER`, `PHP_SESSION_PATH` and the `PHP_FPM_*` variables do not apply: PHP sessions are
-stored in `/tmp`. The file also turns the JIT off in every variant, whatever the variant's file says: the server's
-threads share one JIT buffer, FrankenPHP 1.14.1 fixed a use-after-free in its JIT support, and a Yii request spends its
-time waiting for databases more than running PHP code; `opcache.jit` in an own `php_ini` global option of the Caddyfile
-turns it on again. It sets `imagick.set_single_thread=1`, as FrankenPHP advises: ImageMagick's own OpenMP threads can
-conflict with FrankenPHP's. That is php-imagick's default too; the image keeps it in place. Many concurrent Imagick
-operations ran without a failure with and without it, which does not prove the conflict cannot happen.
-`max_execution_time` counts wall-clock time here, so it also ends a request that waits.
+**PHP settings.** The requests read the PHP settings of every server (see [PHP](#php)), all `PHP_*` variables of that
+section included, then `/usr/local/etc/php/server.d/zz-frankenphp.ini`, in the directory only FrankenPHP reads (the
+entrypoint adds it to `PHP_INI_SCAN_DIR` for it), so a command given to `docker run` or `docker exec` keeps the command
+line's settings. FrankenPHP writes the PHP errors it logs to Caddy's log, as JSON lines, also with the default
+`PHP_ERROR_LOG`; PHP sessions are stored in `/run/yii2/sessions`. The file also turns the JIT off in every variant,
+whatever the variant's file says: the server's threads share one JIT buffer, FrankenPHP 1.14.1 fixed a use-after-free in
+its JIT support, and a Yii request spends its time waiting for databases more than running PHP code; `opcache.jit` in an
+own `php_ini` global option of the Caddyfile turns it on again. It sets `imagick.set_single_thread=1`, as FrankenPHP
+advises: ImageMagick's own OpenMP threads can conflict with FrankenPHP's. That is php-imagick's default too; the image
+keeps it in place. Many concurrent Imagick operations ran without a failure with and without it, which does not prove
+the conflict cannot happen. `max_execution_time` counts wall-clock time here, so it also ends a request that waits.
 
 **Health check.** The `healthcheck` command, which the Docker `HEALTHCHECK` runs with the timing of the other flavors,
 asks FrankenPHP on `127.0.0.1`, port `FRANKENPHP_HTTP_PORT`, for `HEALTHCHECK_PATH`, by default `/.healthz`, and fails
@@ -711,7 +710,7 @@ could reach with an HTTP client. The entrypoint refuses any other address.
 of the image's Caddyfile, without the health checks), and the PHP errors and `error_log()` calls of the requests, as
 entries of the `http.handlers.php` logger. Caddy keeps its state (the autosaved configuration, an instance id, locks) in
 `XDG_CONFIG_HOME` and `XDG_DATA_HOME`, both under `/tmp/frankenphp`, which every user can write, so a read-only root
-filesystem needs `--tmpfs /tmp` only; it obtains no certificate.
+filesystem needs `--tmpfs /tmp`, and `--tmpfs /run/yii2:mode=1777` for the PHP sessions; it obtains no certificate.
 
 ## Stopping
 
@@ -760,8 +759,8 @@ grace period of `docker stop` and Compose.
 
 To give requests more time, raise it together with the grace period of the runtime, keeping the grace period at least
 three seconds longer, for example `PHP_FPM_PROCESS_CONTROL_TIMEOUT=25` with Compose `stop_grace_period: 30s`. The
-entrypoint stops with a remedy when the value is not a number of seconds and restores the default when it is removed
-from the container environment.
+entrypoint stops with a remedy when the value is not a number of seconds; removed from the container environment, it
+takes the default of the pool file.
 
 The web server in front of PHP-FPM stops on its own. `docker compose down` stops it first when it `depends_on` the
 PHP-FPM service, so nginx, which also stops gracefully on `SIGQUIT`, lets its requests finish while PHP-FPM still serves
@@ -862,9 +861,10 @@ A command given to `docker run` runs under `tini` instead of FrankenPHP, without
 | `PHP_FPM_STATUS_PATH` | `/fpm-status` | Status page path. Append `?full` for the per-process status.                                                                                                         |
 | `PHP_FPM_PING_PATH`   | `/fpm-ping`   | Ping path; answers `pong`.                                                                                                                                           |
 
-In the `apache` flavor, explicitly empty FPM values are passed through unchanged; they do not select the defaults. An
-empty status path disables FPM's status page. Keep the ping path non-empty because an empty value can prevent FPM
-workers from starting. To disable the Apache status and ping routes, set `ENABLE_FPM_STATUS=false`.
+The two paths are image variables (`docker inspect` lists them), because the health check and the Apache routes read
+them too; an empty value, or a variable removed from the container environment, disables the page in `apache` (PHP-FPM
+and Apache) and, for the ping page, stops the start of `fpm`. To disable the Apache status and ping routes, set
+`ENABLE_FPM_STATUS=false`.
 
 In the `apache` flavor, query them from inside the container, where Apache answers HTTP on loopback:
 
@@ -905,22 +905,34 @@ Change the two paths of the `location` when you change `PHP_FPM_STATUS_PATH` or 
 
 ## PHP
 
-These values are applied to web requests through the PHP-FPM pool, in the `apache` and `fpm` flavors, and most of them
-to the requests of the `frankenphp` flavor through a file only FrankenPHP reads (see [FrankenPHP](#frankenphp) for the
-list). The CLI, and so the `cli` and `road-runner` flavors, uses the variant `php.ini` settings (the `road-runner` image
-adds `display_errors = stderr`, see [RoadRunner](#roadrunner)); those images do not set these variables.
-`PHP_DISABLE_FUNCTIONS` is passed to the PHP-FPM master on its command line instead, so it also applies to any pool you
-add. A pool can disable more functions with `php_admin_value[disable_functions]` but cannot re-enable the ones in the
-variable; change the variable instead (empty disables nothing). On PHP 8.6, whose images are thread-safe, a pool's
-`disable_functions` makes its workers crash with `SIGSEGV` when they stop or are recycled
-([php/php-src#21974](https://github.com/php/php-src/issues/21974)); the variable does not, so use it there. When the
-variable is removed from the container environment (`-e PHP_DISABLE_FUNCTIONS` or Compose
-`environment: [PHP_DISABLE_FUNCTIONS]` while it is unset on the host), the entrypoint applies the default list.
+These values apply to the requests of the server of every flavor: PHP-FPM in `apache` and `fpm`, FrankenPHP in
+`frankenphp` and the workers of `road-runner`. The server reads them from `/usr/local/etc/php/server.d/server.ini`, a
+directory that only the server scans: the process that starts it adds the directory to `PHP_INI_SCAN_DIR`, after a value
+set for the container. Each default is written there once, as `${VAR:-default}`, so the image environment
+(`docker inspect`) does not list these variables. A variable that is unset or removed from the container environment
+(`-e PHP_MEMORY_LIMIT` or Compose `environment: [PHP_MEMORY_LIMIT]` while it is unset on the host) takes the default of
+this table; an empty value is passed to PHP as it is: an empty `PHP_DISABLE_FUNCTIONS` disables nothing, an empty
+`PHP_MEMORY_LIMIT` makes PHP warn and keep its own 128M.
 
-`PHP_DISPLAY_ERRORS`, `PHP_SESSION_HANDLER` and `PHP_SESSION_PATH` are defaults that the application can change with
-`ini_set()`. Yii's error handler turns `display_errors` off before it renders its own error page, so with
-`PHP_DISPLAY_ERRORS=1` an error in a Yii application is shown once, by Yii. The other values are locked for the pool:
-`ini_set()` cannot change them, although the `error_reporting()` function still sets the error level of a request.
+Commands (`docker run IMAGE php ...`, `docker exec`, the `cli` flavor, Composer, the programs of supervisord) read
+`conf.d` only. Of these variables they read `PHP_MEMORY_LIMIT` and `PHP_DATE_TIMEZONE`
+(`/usr/local/etc/php/conf.d/98-common.ini`, which the servers read too) and nothing else: a command keeps every PHP
+function and runs without a time limit.
+
+These are `php.ini` values, not pool values. The application may change at run time those that PHP allows to change:
+`ini_set()` sets `memory_limit`, `max_execution_time`, `display_errors`, `error_log`, `date.timezone` and the session
+settings for its request (Yii's error handler turns `display_errors` off before it renders its own error page, so with
+`PHP_DISPLAY_ERRORS=1` an error is shown once, by Yii), and in `apache` and `fpm` a `.user.ini` file of the application
+may change the per-directory ones such as `post_max_size`, `upload_max_filesize` and `max_input_vars`. Earlier releases
+locked all but `display_errors` and the session settings for PHP-FPM with `php_admin_value`. A pool can disable more
+functions with `php_admin_value[disable_functions]` but cannot re-enable the ones in `PHP_DISABLE_FUNCTIONS`; change the
+variable instead. On PHP 8.6, whose images are thread-safe, a pool's `disable_functions` makes its workers crash with
+`SIGSEGV` when they stop or are recycled ([php/php-src#21974](https://github.com/php/php-src/issues/21974)); the
+variable does not, so use it there.
+
+In `road-runner`, `zz-road-runner.ini` follows `server.ini` in the same directory: `display_errors` is always off there,
+whatever `PHP_DISPLAY_ERRORS` says, and each error reaches RoadRunner's log through `PHP_LOG_ERRORS` (see
+[RoadRunner](#roadrunner)).
 
 | Variable                     | Default                                           |
 | ---------------------------- | ------------------------------------------------- |

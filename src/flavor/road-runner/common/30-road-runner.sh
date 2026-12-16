@@ -201,9 +201,11 @@ flavor_configure() {
 }
 
 # Starts RoadRunner under tini, through yii2-roadrunner, when no command is given; in root mode both and the workers run
-# as www-data.
+# as www-data; the workers read the PHP settings of the requests.
 flavor_start() {
     local -a command=("$ROADRUNNER_RUNNER" serve -c "$ROADRUNNER_CONFIG_FILE" -w "$APP_BASE_DIR")
+
+    php_server_ini_export
 
     if is_root; then
         command=(setpriv --reuid=www-data --regid=www-data --init-groups -- "${command[@]}")

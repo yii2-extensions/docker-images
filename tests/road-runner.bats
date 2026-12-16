@@ -179,11 +179,11 @@ wait_for_stderr() {
     assert_contains "$output" "rr version ${version} "
 }
 
-@test "runs the workers with OPcache and with PHP errors displayed on standard error, never on standard output" {
+@test "runs the workers with OPcache and with PHP errors logged on standard error, never displayed" {
     start_worker_app
 
     assert_json "$(http_get /site/index)" '.opcache == true and .ini["opcache.enable_cli"] == "1"
-        and .ini.display_errors == "stderr"'
+        and .ini.display_errors == "0" and .ini.log_errors == "1"'
 }
 
 @test "dev: applies PHP_XDEBUG_START_WITH_REQUEST and PHP_XDEBUG_CONNECT_TIMEOUT_MS to the workers and docker exec" {
@@ -202,6 +202,21 @@ wait_for_stderr() {
 
     assert_json "$(http_get /site/index)" '.fixture == "ok"'
     wait_for_stderr "fixture boot warning"
+}
+
+@test "reads the PHP settings of the requests in its workers, and keeps their errors on standard error, once" {
+    # PHP_DISPLAY_ERRORS=1 would display on standard output, the protocol of the workers
+    start_worker_app PHP_DISPLAY_ERRORS=1 PHP_MEMORY_LIMIT=192M FIXTURE_BOOT_WARNING=1
+
+    assert_json "$(http_get '/site/index?warn=marker-once')" '.fixture == "ok" and .ini.display_errors == "0"
+        and .ini.log_errors == "1" and .ini.memory_limit == "192M" and .ini.max_input_vars == "1000"
+        and .ini["session.save_path"] == "/run/yii2/sessions"
+        and .ini.disable_functions == "exec,passthru,shell_exec,system,proc_open,popen"'
+    wait_for_stderr 'fixture warning marker-once'
+    sleep 1
+    # Counted by its header: with Xdebug the stack trace of the warning names its message again
+    assert_equal 1 "$(container_stderr | grep -o 'PHP Warning: *fixture warning marker-once' | wc -l)" \
+        "Times one warning is logged"
 }
 
 @test "writes a log line per request and the PHP errors of requests to standard error" {
@@ -302,8 +317,8 @@ wait_for_stderr() {
     assert_json "$(http_get /site/index)" '.uid == 33'
 }
 
-@test "serves with a read-only root filesystem, writing nothing outside the application but /tmp" {
-    start_worker_app --read-only --tmpfs /tmp
+@test "serves with a read-only root filesystem, writing nothing outside the application but /tmp and /run/yii2" {
+    start_worker_app --read-only --tmpfs /tmp --tmpfs /run/yii2:mode=1777
 
     assert_json "$(http_get /site/index)" '.fixture == "ok"'
 }
@@ -388,12 +403,13 @@ wait_for_stderr() {
 @test "keeps the defaults of its variables when they are removed from the container environment" {
     # `--env NAME` without a value removes an image variable when NAME is not set where docker runs
     unset ROADRUNNER_HTTP_ADDRESS ROADRUNNER_STATUS_ADDRESS ROADRUNNER_RPC_ADDRESS ROADRUNNER_GRACE_PERIOD \
-        ROADRUNNER_STOP_TIMEOUT ROADRUNNER_LOG_MODE HEALTHCHECK_PATH
+        ROADRUNNER_STOP_TIMEOUT ROADRUNNER_LOG_MODE HEALTHCHECK_PATH PHP_MEMORY_LIMIT PHP_LOG_ERRORS PHP_DISPLAY_ERRORS
     start_worker_app --env ROADRUNNER_HTTP_ADDRESS --env ROADRUNNER_STATUS_ADDRESS --env ROADRUNNER_RPC_ADDRESS \
-        --env ROADRUNNER_GRACE_PERIOD --env ROADRUNNER_STOP_TIMEOUT --env ROADRUNNER_LOG_MODE --env HEALTHCHECK_PATH
+        --env ROADRUNNER_GRACE_PERIOD --env ROADRUNNER_STOP_TIMEOUT --env ROADRUNNER_LOG_MODE --env HEALTHCHECK_PATH \
+        --env PHP_MEMORY_LIMIT --env PHP_LOG_ERRORS --env PHP_DISPLAY_ERRORS
 
     # the HTTP server on port 8080, which the test publishes, and each other default by what it leaves behind
-    assert_json "$(http_get /site/index)" '.fixture == "ok"'
+    assert_json "$(http_get /site/index)" '.fixture == "ok" and .ini.memory_limit == "256M" and .ini.log_errors == "1"'
     local log
     log="$(container_stderr)"
     assert_contains "$log" '${ROADRUNNER_HTTP_ADDRESS} (0.0.0.0:8080)'

@@ -28,10 +28,10 @@
 # the entrypoint warns about each one that is set and that the file does not
 # read.
 #
-# The PHP settings of the requests (the PHP_* variables of the PHP-FPM pool of
-# the apache and fpm flavors) are in /usr/local/etc/php/frankenphp.d, a
-# directory that FrankenPHP alone scans (PHP_INI_SCAN_DIR), so the command
-# line keeps the settings of the variant.
+# The PHP settings of the requests (the PHP_* variables of server.ini, shared
+# with the other servers) are in /usr/local/etc/php/server.d, a directory that
+# FrankenPHP alone scans (PHP_INI_SCAN_DIR), so the command line keeps the
+# settings of conf.d.
 #
 # FrankenPHP runs under tini, the container's main process, which passes
 # SIGTERM, the image's stop signal, on and reaps the processes that PHP leaves
@@ -61,8 +61,6 @@ readonly FRANKENPHP_HEALTHCHECK_DOT_SEGMENT_PATTERN='/\.\.?(/|$)'
 readonly FRANKENPHP_WORKERS_PER_CPU=2
 # Runs FrankenPHP and bounds its stop at FRANKENPHP_STOP_TIMEOUT
 readonly FRANKENPHP_RUNNER=/usr/local/lib/yii2-docker/yii2-frankenphp
-# PHP settings of the requests FrankenPHP serves, scanned by FrankenPHP after conf.d
-readonly FRANKENPHP_INI_DIR=/usr/local/etc/php/frankenphp.d
 
 # Variables a Caddyfile is expected to read, so that the image, the health check and FrankenPHP agree
 readonly FRANKENPHP_CADDYFILE_VARIABLES=(FRANKENPHP_HTTP_PORT HEALTHCHECK_PATH)
@@ -79,24 +77,6 @@ readonly -A FRANKENPHP_UPSTREAM_REMEDIES=(
     [CADDY_SERVER_EXTRA_DIRECTIVES]="write the other directives into an own Caddyfile"
 )
 
-# PHP settings of the requests and their Dockerfile defaults, restored when a variable is unset or empty;
-# PHP_DISABLE_FUNCTIONS is restored only when unset, because empty disables no function
-readonly -A FRANKENPHP_PHP_DEFAULTS=(
-    [PHP_MAX_EXECUTION_TIME]=30
-    [PHP_MAX_FILE_UPLOADS]=20
-    [PHP_MAX_INPUT_TIME]=60
-    [PHP_MAX_INPUT_VARS]=1000
-    [PHP_MEMORY_LIMIT]=256M
-    [PHP_POST_MAX_SIZE]=50M
-    [PHP_UPLOAD_MAX_FILESIZE]=50M
-    [PHP_DISPLAY_ERRORS]=0
-    [PHP_EXPOSE]=0
-    [PHP_ALLOW_URL_FOPEN]=0
-    [PHP_ALLOW_URL_INCLUDE]=0
-    [PHP_DATE_TIMEZONE]=UTC
-)
-readonly FRANKENPHP_DEFAULT_DISABLE_FUNCTIONS="exec,passthru,shell_exec,system,proc_open,popen"
-
 # Caddyfile FrankenPHP reads, chosen by flavor_configure
 FRANKENPHP_CADDYFILE_PATH=""
 
@@ -106,8 +86,6 @@ FRANKENPHP_CADDYFILE_PATH=""
 
 # Prepares the environment before anything is logged.
 flavor_environment() {
-    local name
-
     # A variable passed without a value (-e VAR with VAR unset on the host) is removed from the container; restore the
     # Dockerfile defaults of the values the server, the health check and the stop depend on
     export FRANKENPHP_HTTP_PORT="${FRANKENPHP_HTTP_PORT:-$FRANKENPHP_DEFAULT_HTTP_PORT}"
@@ -116,13 +94,6 @@ flavor_environment() {
     export FRANKENPHP_ADMIN_ADDRESS="${FRANKENPHP_ADMIN_ADDRESS:-$FRANKENPHP_DEFAULT_ADMIN_ADDRESS}"
     export FRANKENPHP_STOP_TIMEOUT="${FRANKENPHP_STOP_TIMEOUT:-$FRANKENPHP_DEFAULT_STOP_TIMEOUT}"
     export HEALTHCHECK_PATH="${HEALTHCHECK_PATH:-$FRANKENPHP_DEFAULT_HEALTHCHECK_PATH}"
-
-    for name in "${!FRANKENPHP_PHP_DEFAULTS[@]}"; do
-        if [[ -z "${!name:-}" ]]; then
-            export "${name}=${FRANKENPHP_PHP_DEFAULTS[$name]}"
-        fi
-    done
-    export PHP_DISABLE_FUNCTIONS="${PHP_DISABLE_FUNCTIONS-$FRANKENPHP_DEFAULT_DISABLE_FUNCTIONS}"
 }
 
 # Checks the FrankenPHP settings and chooses the Caddyfile, after the application directories exist.
@@ -265,7 +236,7 @@ flavor_configure() {
 }
 
 # Starts FrankenPHP in APP_BASE_DIR under tini, through yii2-frankenphp, when no command is given; in root mode both run
-# as www-data. Only FrankenPHP scans the directory of the PHP settings of the requests.
+# as www-data, with the PHP settings of the requests.
 flavor_start() {
     local -a command=("$FRANKENPHP_RUNNER" run --config "$FRANKENPHP_CADDYFILE_PATH" --adapter caddyfile)
 
@@ -275,8 +246,7 @@ flavor_start() {
         exit 1
     fi
 
-    # An empty entry stands for PHP's own scan directory (conf.d); a value set for the container keeps its directories
-    export PHP_INI_SCAN_DIR="${PHP_INI_SCAN_DIR-}:${FRANKENPHP_INI_DIR}"
+    php_server_ini_export
 
     if is_root; then
         command=(setpriv --reuid=www-data --regid=www-data --init-groups -- "${command[@]}")
