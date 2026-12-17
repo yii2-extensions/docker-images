@@ -64,10 +64,20 @@ bake_with_retry() {
             return 0
         fi
         ((attempt < attempts)) || die "${description} failed after ${attempts} attempt(s)."
-        printf '::warning::%s failed (attempt %d of %d); retrying in %ds.\n' "$description" "$attempt" "$attempts" "$delay"
+        printf '::warning::%s failed (attempt %d of %d); retrying in %ds.\n' \
+            "$description" "$attempt" "$attempts" "$delay" >&2
         sleep "$delay"
         delay=$((delay * 2))
     done
+}
+
+# Usage: php_release <upstream image>
+# Prints PHP_VERSION of the upstream image on BAKE_PLATFORM: the exact PHP release a build from it carries. The registry
+# request is retried like the build.
+php_release() {
+    bake_with_retry "Reading ${1}" buildx imagetools inspect "$1" --format '{{json .Image}}' |
+        jq -er --arg platform "$BAKE_PLATFORM" \
+            '(.[$platform] // .).config.Env[] | select(startswith("PHP_VERSION=")) | .[12:]'
 }
 
 [[ "$mode" == build || "$mode" == digest ]] || die "Usage: $0 <build|digest>"
@@ -101,6 +111,20 @@ cache_target="$(jq -r --arg php "$BAKE_PHP" --arg cache "$IMAGE" "${BAKE_JQ_REPO
 args=(buildx bake)
 for target in "${targets[@]}"; do
     args+=(--set "${target}.platform=${BAKE_PLATFORM}" --set "${target}.cache-from=type=registry,ref=${cache_ref}")
+done
+
+# Each target gets the PHP release of its upstream image for its io.github.yii2-extensions.php.release label, which
+# labels.bats compares with the PHP of the built image. A Dockerfile from before the label does not read the argument.
+declare -A releases=()
+for target in "${targets[@]}"; do
+    upstream="$(jq -r --arg t "$target" '.target[$t].args | select(.PHP_BASE_TAG != null)
+        | if .PHP_UPSTREAM == "frankenphp" then "dunglas/frankenphp:\(.FRANKENPHP_VERSION)-php\(.PHP_BASE_TAG)-trixie"
+        else "php:\(.PHP_BASE_TAG)-fpm-trixie" end' <<<"$bake_json")"
+    [[ -n "$upstream" ]] || continue
+    if [[ -z "${releases[$upstream]:-}" ]]; then
+        releases[$upstream]="$(php_release "$upstream")" || die "Cannot read the PHP release of ${upstream}."
+    fi
+    args+=(--set "${target}.args.PHP_RELEASE=${releases[$upstream]}")
 done
 
 printf 'bake %s on %s (cache %s): %s\n' "$mode" "$BAKE_PLATFORM" "$cache_ref" "${targets[*]}"

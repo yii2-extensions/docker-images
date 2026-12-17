@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## v3.2.0 Under development
 
+- fix: follow the `pkgconf` name of the PHP build dependencies, which stopped every build; name the exact PHP release in the label `php.release`.
+
 ## v3.1.0 December 17, 2026
 
 - fix: make `xdebug.mode` read `XDEBUG_MODE` in `dev`, so Yii keeps the trace of a PHP warning when the variable turns Xdebug off.

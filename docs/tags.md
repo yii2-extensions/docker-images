@@ -88,6 +88,7 @@ The images carry these labels, readable with `docker image inspect --format '{{j
 | `org.opencontainers.image.base.name`                               | Upstream image the build starts from, such as `php:8.5-fpm-trixie`.                       |
 | `io.github.yii2-extensions.flavor`                                 | `apache`, `fpm`, `cli`, `road-runner` or `frankenphp`.                                    |
 | `io.github.yii2-extensions.php.version`, `build.type`              | PHP version (`8.5`) and variant (`prod`, `dev`).                                          |
+| `io.github.yii2-extensions.php.release`                            | Exact PHP release, such as `8.5.14`, on every image built by CI; empty otherwise.         |
 | `io.github.yii2-extensions.debian.version`                         | `trixie`.                                                                                 |
 | `io.github.yii2-extensions.apache.version`                         | `2.4`, in the `apache` flavor only.                                                       |
 | `io.github.yii2-extensions.roadrunner.version`                     | RoadRunner release of the `rr` binary, such as `3.4.0`, in the `road-runner` flavor only. |

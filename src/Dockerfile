@@ -271,11 +271,13 @@ FROM scratch AS php-env
 
 ARG BUILD_TYPE
 ARG PHP_BASE_TAG
+# Exact PHP release of the upstream image, such as 8.5.14: CI reads it from that image; empty in a build without it
+ARG PHP_RELEASE=""
 ARG PHP_VERSION
 
 # Upstream environment needed to run PHP and to build extensions (docker-php-ext-*, phpize, install-extensions)
 ENV PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin \
-    PHPIZE_DEPS="autoconf dpkg-dev file g++ gcc libc-dev make pkg-config re2c" \
+    PHPIZE_DEPS="autoconf dpkg-dev file g++ gcc libc-dev make pkgconf re2c" \
     PHP_INI_DIR=/usr/local/etc/php \
     PHP_CFLAGS="-fstack-protector-strong -fpic -fpie -O2 -D_LARGEFILE_SOURCE -D_FILE_OFFSET_BITS=64" \
     PHP_CPPFLAGS="-fstack-protector-strong -fpic -fpie -O2 -D_LARGEFILE_SOURCE -D_FILE_OFFSET_BITS=64" \
@@ -290,6 +292,7 @@ ENV BUILD_TYPE=${BUILD_TYPE} \
 # (frankenphp) sets it again.
 LABEL io.github.yii2-extensions.build.type="${BUILD_TYPE}" \
     io.github.yii2-extensions.debian.version="trixie" \
+    io.github.yii2-extensions.php.release="${PHP_RELEASE}" \
     io.github.yii2-extensions.php.version="${PHP_VERSION}" \
     org.opencontainers.image.authors="@terabytesoftw" \
     org.opencontainers.image.base.name="php:${PHP_BASE_TAG}-fpm-trixie" \

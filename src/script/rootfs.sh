@@ -72,9 +72,10 @@ purge() {
 verify() {
     local -a deps
 
-    # Upstream environment that the image stages declare again by hand; fail on drift
+    # Upstream environment that the image stages declare again by hand; fail on drift. PHP names pkgconf since the
+    # releases of December 2026, and the FrankenPHP image still names pkg-config, which depends on it.
     read -r -a deps <<<"${PHPIZE_DEPS:-}"
-    [[ "${deps[*]}" == "autoconf dpkg-dev file g++ gcc libc-dev make pkg-config re2c" ]] ||
+    [[ "${deps[*]}" =~ ^"autoconf dpkg-dev file g++ gcc libc-dev make "(pkgconf|pkg-config)" re2c"$ ]] ||
         die "PHPIZE_DEPS of the upstream image changed: ${PHPIZE_DEPS:-}"
     [[ "${PHP_INI_DIR:-}" == /usr/local/etc/php ]] || die "PHP_INI_DIR of the upstream image changed: ${PHP_INI_DIR:-}"
     [[ "${PHP_CFLAGS:-}" == "-fstack-protector-strong -fpic -fpie -O2 -D_LARGEFILE_SOURCE -D_FILE_OFFSET_BITS=64" ]] ||

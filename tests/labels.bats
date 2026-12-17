@@ -46,3 +46,19 @@ load helpers
     assert_equal "$IMAGE_VARIANT" "$(image_label io.github.yii2-extensions.build.type)"
     assert_equal trixie "$(image_label io.github.yii2-extensions.debian.version)"
 }
+
+@test "names the exact PHP release it runs, which every image built by CI is given" {
+    local labels release
+    labels="$(docker image inspect --format '{{json .Config.Labels}}' "$IMAGE")"
+    # An image from before the label lacks the key; a build that was not given PHP_RELEASE carries it empty
+    if ! jq -e 'has("io.github.yii2-extensions.php.release")' <<<"$labels" >/dev/null; then
+        skip "the image predates the label"
+    fi
+    release="$(image_label io.github.yii2-extensions.php.release)"
+    if [[ -z "$release" && -z "$(image_label org.opencontainers.image.revision)" ]]; then
+        skip "built without PHP_RELEASE"
+    fi
+
+    run -0 run_in_image php -n -r 'echo PHP_VERSION;'
+    assert_equal "$output" "$release" "io.github.yii2-extensions.php.release"
+}
