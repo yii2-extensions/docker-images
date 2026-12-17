@@ -111,6 +111,8 @@ Use `XDEBUG_MODE=off` when debugging is not required and `XDEBUG_MODE=coverage` 
 [testing](testing.md) for CLI coverage and [usage examples](examples.md) for the distinction between web and CLI PHP
 settings.
 
+The image also sets `xdebug.mode` from `XDEBUG_MODE`, so `ini_get('xdebug.mode')` returns the mode in effect.
+
 Two image variables set the Xdebug settings that `XDEBUG_CONFIG` cannot:
 
 | Variable                        | Default   | Xdebug setting                                                                         |
