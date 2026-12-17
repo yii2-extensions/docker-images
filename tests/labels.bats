@@ -46,3 +46,14 @@ load helpers
     assert_equal "$IMAGE_VARIANT" "$(image_label io.github.yii2-extensions.build.type)"
     assert_equal trixie "$(image_label io.github.yii2-extensions.debian.version)"
 }
+
+@test "names the exact PHP release it runs, which every image built by CI is given" {
+    local release
+    release="$(image_label io.github.yii2-extensions.php.release)"
+    if [[ -z "$release" && -z "$(image_label org.opencontainers.image.revision)" ]]; then
+        skip "built without PHP_RELEASE"
+    fi
+
+    run -0 run_in_image php -n -r 'echo PHP_VERSION;'
+    assert_equal "$output" "$release" "io.github.yii2-extensions.php.release"
+}
