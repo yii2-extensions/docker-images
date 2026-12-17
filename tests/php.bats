@@ -132,6 +132,17 @@ variant_extensions() {
     assert_equal "trigger 50" "$output" "docker exec"
 }
 
+@test "dev: xdebug.mode reads XDEBUG_MODE, so the setting says the mode in effect, and develop when unset" {
+    only_with_xdebug
+    local code='echo ini_get("xdebug.mode"), " ", implode(",", xdebug_info("mode")), "\n";'
+
+    run -0 run_in_image php -r "$code"
+    assert_equal "develop develop" "$output" "Without the variable"
+
+    run -0 run_container XDEBUG_MODE=off -- php -r "$code"
+    assert_equal "off " "$(grep -E -x '(off|develop) [a-z,]*' <<<"$output")" "With XDEBUG_MODE=off, through the entrypoint"
+}
+
 @test "accepts the Xdebug variables without a startup warning, also where Xdebug is not loaded" {
     run -0 run_container PHP_XDEBUG_START_WITH_REQUEST=yes PHP_XDEBUG_CONNECT_TIMEOUT_MS=50 \
         -- php -d display_startup_errors=1 -d error_reporting=-1 -r 'echo "xdebug-variables-ok\n";'

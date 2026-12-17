@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## v3.0.1 Under development
 
+- fix: make `xdebug.mode` read `XDEBUG_MODE` in `dev`, so Yii keeps the trace of a PHP warning when the variable turns Xdebug off.
+
 ## v3.0.0 December 16, 2026
 
 - feat!: drop the `full` variant; `dev` is `prod` plus Xdebug and Node.js, other extensions are optional through `install-extensions`.
