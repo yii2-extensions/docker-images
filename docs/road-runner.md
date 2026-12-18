@@ -1,6 +1,6 @@
 # The `road-runner` flavor
 
-The `road-runner` flavor runs [RoadRunner](https://roadrunner.dev/) (`rr serve`, release `3.4.0`, set by
+The `road-runner` flavor runs [RoadRunner](https://roadrunner.dev/) (`rr serve`, release `3.5.0`, set by
 `ROADRUNNER_VERSION` in `docker-bake.hcl` and named by the label `io.github.yii2-extensions.roadrunner.version`) in
 `APP_BASE_DIR`, under `tini`. It answers HTTP itself and passes requests to PHP worker processes: PHP command line
 processes that run the application's worker loop and serve request after request. The application provides that loop,
@@ -80,7 +80,7 @@ server:
 http:
   address: "${ROADRUNNER_HTTP_ADDRESS}"
   access_logs: true
-  middleware: [static, gzip]
+  middleware: [static, compression]
   static:
     dir: "${APP_PUBLIC_DIR}"
     forbid: [".php", ".htaccess"]
@@ -101,8 +101,13 @@ logs:
 ```
 
 The image's `/etc/rr.yaml` is the same without `pool`, so RoadRunner starts one worker per CPU it sees. Write each value
-as one plain `${VAR}`, as above. RoadRunner 3.4.0 also accepts `${VAR:-default}`, for a file that must work where the
+as one plain `${VAR}`, as above. RoadRunner 3.5.0 also accepts `${VAR:-default}`, for a file that must work where the
 variables are not set, but a string that combines `${A}` with `${B:-default}` expands to an empty string.
+
+The `compression` middleware compresses what the workers answer with Zstandard, Brotli or gzip, whichever the client
+accepts; the files of the public directory are served as they are. RoadRunner 3.5.0 replaced the `gzip` and `zstd`
+middleware with it: a `.rr.yaml` that still lists one of them starts, logs `requested middleware does not exist` and
+answers without compression until the entry is renamed.
 
 ## Workers, health check and logs
 

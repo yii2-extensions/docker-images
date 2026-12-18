@@ -74,7 +74,7 @@ recommended_config() {
         "    FIXTURE_CONFIG: $1" \
         'http:' \
         '  address: "${ROADRUNNER_HTTP_ADDRESS}"' \
-        '  middleware: [static, gzip]' \
+        '  middleware: [static, compression]' \
         '  static:' \
         '    dir: "${APP_PUBLIC_DIR}"' \
         '    forbid: [".php", ".htaccess"]' \
@@ -143,6 +143,25 @@ start_serving_on() {
     assert_equal 'body { color: red; }' "$(http_get /site.css)"
     assert_json "$(http_get /responses.php)" '.fixture == "ok" and .uri == "/responses.php"'
     assert_json "$(http_get /.htaccess)" '.fixture == "ok" and .uri == "/.htaccess"'
+}
+
+@test "compresses what the workers answer with Zstandard, Brotli or gzip, as the client accepts, not the files of public/" {
+    local encoding
+
+    prepare_worker_app
+    head -c 4000 /dev/zero | tr '\0' 'a' >"${APP_DIR}/public/large.css"
+    chmod a+r "${APP_DIR}/public/large.css"
+
+    start_worker_app
+
+    for encoding in zstd br gzip; do
+        assert_equal "$encoding" \
+            "$(header_values Content-Encoding "$(http_headers /site/index --header "Accept-Encoding: ${encoding}")")" \
+            "Content-Encoding of a worker's answer for Accept-Encoding: ${encoding}"
+    done
+    assert_equal "" \
+        "$(header_values Content-Encoding "$(http_headers /large.css --header 'Accept-Encoding: zstd, br, gzip')")" \
+        "Content-Encoding of a file of public/"
 }
 
 @test "loads the sockets extension, which the Composer packages of a RoadRunner worker require" {

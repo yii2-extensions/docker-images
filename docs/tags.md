@@ -91,13 +91,13 @@ The images carry these labels, readable with `docker image inspect --format '{{j
 | `io.github.yii2-extensions.php.release`                            | Exact PHP release, such as `8.5.14`, on every image built by CI; empty otherwise.         |
 | `io.github.yii2-extensions.debian.version`                         | `trixie`.                                                                                 |
 | `io.github.yii2-extensions.apache.version`                         | `2.4`, in the `apache` flavor only.                                                       |
-| `io.github.yii2-extensions.roadrunner.version`                     | RoadRunner release of the `rr` binary, such as `3.4.0`, in the `road-runner` flavor only. |
-| `io.github.yii2-extensions.frankenphp.version`                     | FrankenPHP release, such as `1.14.1`, in the `frankenphp` flavor only.                    |
+| `io.github.yii2-extensions.roadrunner.version`                     | RoadRunner release of the `rr` binary, such as `3.5.0`, in the `road-runner` flavor only. |
+| `io.github.yii2-extensions.frankenphp.version`                     | FrankenPHP release, such as `1.14.2`, in the `frankenphp` flavor only.                    |
 
 In the `apache` flavor, the labels `php.version`, `build.type`, `apache.version`, `debian.version` and `maintainer`,
 without a namespace, keep their values for compatibility; a future major release may remove them, so read the
 `io.github.yii2-extensions.*` keys instead. The other flavors carry the namespaced keys only; the `base.name` of the
-`frankenphp` flavor is the upstream FrankenPHP image, such as `dunglas/frankenphp:1.14.1-php8.5-trixie`. Images of
+`frankenphp` flavor is the upstream FrankenPHP image, such as `dunglas/frankenphp:1.14.2-php8.5-trixie`. Images of
 v2.5.0 and earlier lack the `io.github.yii2-extensions.*` keys, and their rolling tags lack `version`; images built
 before the flavors lack `io.github.yii2-extensions.flavor` and are all `apache` images. The digest of the base image is
 recorded in the provenance attestation rather than in a label. The image's own creation time
