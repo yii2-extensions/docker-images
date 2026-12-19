@@ -62,3 +62,15 @@ load helpers
     run -0 run_in_image php -n -r 'echo PHP_VERSION;'
     assert_equal "$output" "$release" "io.github.yii2-extensions.php.release"
 }
+
+@test "names the thread model of its PHP, zts or nts" {
+    local labels
+    labels="$(docker image inspect --format '{{json .Config.Labels}}' "$IMAGE")"
+    if ! jq -e 'has("io.github.yii2-extensions.php.thread-safety")' <<<"$labels" >/dev/null; then
+        skip "the image predates the label"
+    fi
+
+    run -0 run_in_image php -n -r 'echo PHP_ZTS ? "zts" : "nts";'
+    assert_equal "$output" "$(image_label io.github.yii2-extensions.php.thread-safety)" \
+        "io.github.yii2-extensions.php.thread-safety"
+}

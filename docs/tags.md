@@ -89,6 +89,7 @@ The images carry these labels, readable with `docker image inspect --format '{{j
 | `io.github.yii2-extensions.flavor`                                 | `apache`, `fpm`, `cli`, `road-runner` or `frankenphp`.                                    |
 | `io.github.yii2-extensions.php.version`, `build.type`              | PHP version (`8.5`) and variant (`prod`, `dev`).                                          |
 | `io.github.yii2-extensions.php.release`                            | Exact PHP release, such as `8.5.14`, on every image built by CI; empty otherwise.         |
+| `io.github.yii2-extensions.php.thread-safety`                      | `zts` for PHP 8.6 and for every `frankenphp` image, `nts` otherwise.                      |
 | `io.github.yii2-extensions.debian.version`                         | `trixie`.                                                                                 |
 | `io.github.yii2-extensions.apache.version`                         | `2.4`, in the `apache` flavor only.                                                       |
 | `io.github.yii2-extensions.roadrunner.version`                     | RoadRunner release of the `rr` binary, such as `3.5.0`, in the `road-runner` flavor only. |
