@@ -136,9 +136,7 @@ function "build_args" {
     },
     php.args,
     flavor == "road-runner" ? { ROADRUNNER_VERSION = ROADRUNNER_VERSION } : {},
-    flavor == "frankenphp" ? {
-      FRANKENPHP_VERSION = FRANKENPHP_VERSION, PHP_UPSTREAM = "frankenphp", PHP_THREAD_SAFETY = "zts"
-    } : {},
+    flavor == "frankenphp" ? { FRANKENPHP_VERSION = FRANKENPHP_VERSION, PHP_UPSTREAM = "frankenphp" } : {},
   )
 }
 

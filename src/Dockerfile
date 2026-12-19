@@ -273,7 +273,7 @@ ARG BUILD_TYPE
 ARG PHP_BASE_TAG
 # Exact PHP release of the upstream image, such as 8.5.14: CI reads it from that image; empty in a build without it
 ARG PHP_RELEASE=""
-# Thread model of the upstream PHP, nts or zts: docker-bake.hcl sets zts for PHP 8.6 and for the frankenphp flavor
+# Thread model of the upstream PHP, nts or zts: docker-bake.hcl sets zts for PHP 8.6, the frankenphp stage for itself
 ARG PHP_THREAD_SAFETY="nts"
 ARG PHP_VERSION
 
@@ -635,6 +635,7 @@ COPY --chmod=0755 src/flavor/frankenphp/frankenphp.sh /usr/local/lib/yii2-docker
 
 LABEL io.github.yii2-extensions.flavor="frankenphp" \
     io.github.yii2-extensions.frankenphp.version="${FRANKENPHP_VERSION}" \
+    io.github.yii2-extensions.php.thread-safety="zts" \
     org.opencontainers.image.base.name="dunglas/frankenphp:${FRANKENPHP_VERSION}-php${PHP_BASE_TAG}-trixie" \
     org.opencontainers.image.description="Debian Trixie + PHP ${PHP_VERSION} ZTS + FrankenPHP ${FRANKENPHP_VERSION} for Yii2 applications. Build type: ${BUILD_TYPE}" \
     org.opencontainers.image.title="Yii2 FrankenPHP Docker Image"
