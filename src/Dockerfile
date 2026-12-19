@@ -273,6 +273,8 @@ ARG BUILD_TYPE
 ARG PHP_BASE_TAG
 # Exact PHP release of the upstream image, such as 8.5.14: CI reads it from that image; empty in a build without it
 ARG PHP_RELEASE=""
+# Thread model of the upstream PHP, nts or zts: docker-bake.hcl sets zts for PHP 8.6 and for the frankenphp flavor
+ARG PHP_THREAD_SAFETY="nts"
 ARG PHP_VERSION
 
 # Upstream environment needed to run PHP and to build extensions (docker-php-ext-*, phpize, install-extensions)
@@ -293,6 +295,7 @@ ENV BUILD_TYPE=${BUILD_TYPE} \
 LABEL io.github.yii2-extensions.build.type="${BUILD_TYPE}" \
     io.github.yii2-extensions.debian.version="trixie" \
     io.github.yii2-extensions.php.release="${PHP_RELEASE}" \
+    io.github.yii2-extensions.php.thread-safety="${PHP_THREAD_SAFETY}" \
     io.github.yii2-extensions.php.version="${PHP_VERSION}" \
     org.opencontainers.image.authors="@terabytesoftw" \
     org.opencontainers.image.base.name="php:${PHP_BASE_TAG}-fpm-trixie" \

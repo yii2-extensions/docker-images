@@ -100,6 +100,8 @@ variable "PHP" {
       args = {
         PHP_EXTENSIONS     = "@composer bcmath gd intl mbstring opcache pcntl pdo_mysql pdo_pgsql sockets zip"
         PHP_EXTENSIONS_DEV = ""
+        # Upstream builds every PHP 8.6 image thread-safe; the label php.thread-safety says so.
+        PHP_THREAD_SAFETY = "zts"
       }
     },
   ]
@@ -134,7 +136,9 @@ function "build_args" {
     },
     php.args,
     flavor == "road-runner" ? { ROADRUNNER_VERSION = ROADRUNNER_VERSION } : {},
-    flavor == "frankenphp" ? { FRANKENPHP_VERSION = FRANKENPHP_VERSION, PHP_UPSTREAM = "frankenphp" } : {},
+    flavor == "frankenphp" ? {
+      FRANKENPHP_VERSION = FRANKENPHP_VERSION, PHP_UPSTREAM = "frankenphp", PHP_THREAD_SAFETY = "zts"
+    } : {},
   )
 }
 

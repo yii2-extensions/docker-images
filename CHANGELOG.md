@@ -8,6 +8,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## v3.3.0 Under development
 
 - build: update FrankenPHP to `1.14.2`, a security release, and RoadRunner to `3.5.0`, whose `compression` middleware replaces `gzip`.
+- feat: add the label `io.github.yii2-extensions.php.thread-safety`, `zts` or `nts`, to every image.
 
 ## v3.2.0 December 17, 2026
 
