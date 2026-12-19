@@ -28,7 +28,7 @@ http:
   # One log line per request, as the other flavors log their requests
   access_logs: true
   # Left to right: files of the public directory first, then compression of what the workers answer
-  middleware: [static, gzip]
+  middleware: [static, compression]
   static:
     dir: "${APP_PUBLIC_DIR}"
     # Never served as files: PHP scripts and Apache configuration go to the workers instead

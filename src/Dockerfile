@@ -53,11 +53,11 @@ ARG PHP_UPSTREAM=php
 
 # RoadRunner release of the road-runner flavor; docker-bake.hcl passes its ROADRUNNER_VERSION, keep both the same.
 # Dependabot does not track an image reference built from an argument.
-ARG ROADRUNNER_VERSION=3.4.0
+ARG ROADRUNNER_VERSION=3.5.0
 
 # FrankenPHP release of the frankenphp flavor (the upstream image dunglas/frankenphp:<version>-php<PHP>-trixie);
 # docker-bake.hcl passes its FRANKENPHP_VERSION, keep both the same. Dependabot does not track it either.
-ARG FRANKENPHP_VERSION=1.14.1
+ARG FRANKENPHP_VERSION=1.14.2
 
 #------------------------------------------------------------------------------
 # Build Tools

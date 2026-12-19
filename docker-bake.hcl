@@ -71,14 +71,14 @@ variable "FLAVORS" {
 # RoadRunner release copied into the road-runner flavor (ghcr.io/roadrunner-server/roadrunner:<version>); also the
 # default of the Dockerfile's ROADRUNNER_VERSION argument, keep both the same. Dependabot does not track it.
 variable "ROADRUNNER_VERSION" {
-  default = "3.4.0"
+  default = "3.5.0"
 }
 
 # FrankenPHP release of the frankenphp flavor, whose upstream image dunglas/frankenphp:<version>-php<PHP>-trixie is the
 # base of its extension stages; also the default of the Dockerfile's FRANKENPHP_VERSION argument, keep both the same.
 # Dependabot does not track it.
 variable "FRANKENPHP_VERSION" {
-  default = "1.14.1"
+  default = "1.14.2"
 }
 
 # Supported PHP versions. "base" is the tag prefix of the upstream php image; a version whose "base" differs from

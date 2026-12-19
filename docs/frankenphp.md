@@ -1,6 +1,6 @@
 # The `frankenphp` flavor
 
-The `frankenphp` flavor runs [FrankenPHP](https://frankenphp.dev/) (`frankenphp run`, release `1.14.1`, set by
+The `frankenphp` flavor runs [FrankenPHP](https://frankenphp.dev/) (`frankenphp run`, release `1.14.2`, set by
 `FRANKENPHP_VERSION` in `docker-bake.hcl` and named by the label `io.github.yii2-extensions.frankenphp.version`) in
 `APP_BASE_DIR`, under `tini`. FrankenPHP is a PHP application server built on [Caddy](https://caddyserver.com/): one
 process answers HTTP, serves the files of the public directory and runs PHP in threads of its own, so its PHP is
