@@ -5,7 +5,7 @@ All notable changes to this project will be documented in this file.
 The format is based on [Conventional Commits](https://www.conventionalcommits.org/en/v1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## v3.3.0 Under development
+## v3.3.0 December 19, 2026
 
 - build: update FrankenPHP to `1.14.2`, a security release, and RoadRunner to `3.5.0`, whose `compression` middleware replaces `gzip`.
 - feat: add the label `io.github.yii2-extensions.php.thread-safety`, `zts` or `nts`, to every image.
