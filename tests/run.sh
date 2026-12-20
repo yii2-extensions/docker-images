@@ -31,6 +31,8 @@
 #                            current Docker context)
 #   CONTRACT_WEB_IMAGE       nginx image of the web tier in front of an fpm image (default: the digest-pinned
 #                            nginx/nginx-unprivileged image below)
+#   CONTRACT_WEB_CONFIG      path in that image of the server block it loads (default:
+#                            /etc/nginx/conf.d/default.conf; /etc/angie/http.d/default.conf for an Angie image)
 #   CONTRACT_OPTIONAL_EXTENSIONS
 #                            extensions extending.bats installs in a derived image instead of tidy and yaml
 #
@@ -99,6 +101,7 @@ IMAGE_PHP_VERSION="${IMAGE_PHP_VERSION:-$(label io.github.yii2-extensions.php.ve
 # The web server in front of an fpm image, as the nginx layer of yii2-framework/starter-runtime uses it. Bump the tag and
 # the digest by hand (docker buildx imagetools inspect nginx/nginx-unprivileged:1.30-alpine).
 CONTRACT_WEB_IMAGE="${CONTRACT_WEB_IMAGE:-nginx/nginx-unprivileged:1.30-alpine@sha256:46616058d7d2fc49ef4c690a474cff668ad5a97e161e1e76b71d66a764c24330}"
+CONTRACT_WEB_CONFIG="${CONTRACT_WEB_CONFIG:-/etc/nginx/conf.d/default.conf}"
 if [[ "$IMAGE_FLAVOR" == fpm ]] && ! docker image inspect "$CONTRACT_WEB_IMAGE" >/dev/null 2>&1; then
     printf 'Pulling the web server of the fpm tests: %s\n' "$CONTRACT_WEB_IMAGE"
     docker pull --quiet "$CONTRACT_WEB_IMAGE" >/dev/null || die "Cannot pull ${CONTRACT_WEB_IMAGE}; pull it or set CONTRACT_WEB_IMAGE."
@@ -111,6 +114,7 @@ builder_details="$(docker buildx inspect "$CONTRACT_BUILDER" 2>/dev/null || true
 
 CONTRACT_RUN_ID="$(date +%s)$$"
 export IMAGE IMAGE_FLAVOR IMAGE_VARIANT IMAGE_PHP_VERSION CONTRACT_BUILDER CONTRACT_RUN_ID CONTRACT_WEB_IMAGE
+export CONTRACT_WEB_CONFIG
 
 # Safety net for an interrupted run: removes what is still labeled with this run id.
 cleanup() {

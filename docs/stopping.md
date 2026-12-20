@@ -84,7 +84,9 @@ takes the default of the pool file.
 
 The web server in front of PHP-FPM stops on its own. `docker compose down` stops it first when it `depends_on` the
 PHP-FPM service, so nginx, which also stops gracefully on `SIGQUIT`, lets its requests finish while PHP-FPM still serves
-them. A command given to `docker run` runs as the main process instead of PHP-FPM and receives `SIGQUIT` itself.
+them. Angie does the same once its service sets `stop_signal: SIGQUIT`, which its image does not declare (see
+[PHP-FPM behind Angie](fpm.md#php-fpm-behind-angie)). A command given to `docker run` runs as the main process instead
+of PHP-FPM and receives `SIGQUIT` itself.
 
 ### `cli`
 
