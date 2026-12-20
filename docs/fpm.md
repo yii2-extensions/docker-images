@@ -113,7 +113,9 @@ What differs from nginx:
   `alpine-latest` adds the loadable modules, such as Brotli, and the Console Light web interface.
 - Angie loads the server blocks of `/etc/angie/http.d/`, not `/etc/nginx/conf.d/`.
 - The image declares no stop signal, and on the `SIGTERM` of `docker stop` Angie closes a request in flight without an
-  answer. `stop_signal: SIGQUIT` makes it finish the request first, as the nginx images do by themselves.
+  answer. `stop_signal: SIGQUIT` makes it finish the request first, as the nginx images do by themselves, for as long as
+  the grace period of the runtime lasts: Docker ends the container ten seconds after the signal, so a request that takes
+  longer needs a longer Compose `stop_grace_period` (see [Stopping](stopping.md#fpm)).
 - There is no unprivileged image: the main process of Angie runs as `root` and its workers as `angie`.
 - `include fastcgi_params` reads the file of Angie, which sends `SERVER_SOFTWARE` as `Angie/<version>`.
 
