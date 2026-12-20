@@ -13,6 +13,7 @@
 #   CONTRACT_RUN_ID     unique id of the run, part of the name of every container and image the tests create
 #   CONTRACT_BUILDER    Buildx builder with the docker driver, used to build derived images
 #   CONTRACT_WEB_IMAGE  nginx image put in front of an fpm image, as the web server that talks FastCGI to it
+#   CONTRACT_WEB_CONFIG path in that image of the server block it loads, tests/fpm/nginx.conf
 #
 # Arguments of the start and run helpers: NAME=value with an upper-case NAME is an environment variable of the
 # container; anything else is passed to `docker run` as it is (for example `--user root`). Every container they start
@@ -162,7 +163,7 @@ start_web_tier() {
     WEB="$CONTAINER"
     docker run --detach --pull never --name "$WEB" --label "image-contract.run=${CONTRACT_RUN_ID}" \
         --network "$NETWORK" --publish 127.0.0.1::8080 "${mount[@]}" \
-        --volume "${BATS_TEST_TMPDIR}/nginx-${APP}.conf:/etc/nginx/conf.d/default.conf:ro,z" \
+        --volume "${BATS_TEST_TMPDIR}/nginx-${APP}.conf:${CONTRACT_WEB_CONFIG}:ro,z" \
         "$CONTRACT_WEB_IMAGE" >/dev/null
     HTTP_URL="http://$(docker port "$WEB" 8080/tcp | head -n 1)"
     HTTPS_URL=""

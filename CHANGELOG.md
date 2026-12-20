@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## v3.4.0 Under development
 
+- docs: add PHP-FPM behind Angie to the `fpm` guide; `CONTRACT_WEB_CONFIG` lets the `fpm` tests run with Angie in front.
+
 ## v3.3.0 December 19, 2026
 
 - build: update FrankenPHP to `1.14.2`, a security release, and RoadRunner to `3.5.0`, whose `compression` middleware replaces `gzip`.

@@ -11,7 +11,7 @@ its own threads (`frankenphp`). They are not PHP extensions and are not installe
 - A Linux container platform: `linux/amd64` or `linux/arm64` for the published stable images.
 - An application with `composer.json`, preferably `composer.lock`, and a Web entry point such as `web/index.php` or
   `public/index.php`.
-- For the `fpm` flavor, a web server container that talks FastCGI, such as nginx.
+- For the `fpm` flavor, a web server container that talks FastCGI, such as nginx or Angie.
 - For the `road-runner` flavor, an application that runs the RoadRunner worker loop, with the Composer packages
   `roadrunner/http` and a PSR-7 implementation such as `nyholm/psr7`.
 - For the worker mode of the `frankenphp` flavor, an entry script that runs the FrankenPHP worker loop

@@ -179,6 +179,14 @@ entry script to PHP-FPM on port 9000. The tests then talk HTTP to nginx, as a us
 [`tests/fpm/fastcgi.php`](https://github.com/yii2-extensions/docker-images/blob/main/tests/fpm/fastcgi.php) asks PHP-FPM
 directly for the pages nginx does not route.
 
+Another server that reads the same server block can take the place of nginx: `CONTRACT_WEB_IMAGE` names its image and
+`CONTRACT_WEB_CONFIG` the path it loads the block from. With [Angie](fpm.md#php-fpm-behind-angie):
+
+```bash
+CONTRACT_WEB_IMAGE=docker.angie.software/angie:minimal CONTRACT_WEB_CONFIG=/etc/angie/http.d/default.conf \
+    bash tests/run.sh ghcr.io/yii2-extensions/fpm:8.5-debian-dev
+```
+
 The tests of a `road-runner` image need a real RoadRunner worker. `road-runner.bats` installs the Composer packages of
 [`tests/road-runner/composer.json`](https://github.com/yii2-extensions/docker-images/blob/main/tests/road-runner/composer.json)
 (`roadrunner/http` and `nyholm/psr7`) once per run with the image's own Composer, and each test copies the fixture with

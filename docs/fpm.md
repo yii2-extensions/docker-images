@@ -87,6 +87,38 @@ docker compose logs app
 `healthcheck` asks PHP-FPM for its ping page, as the Docker health check does. PHP-FPM writes its request log, without
 the health check's requests, to standard error, as the official image does; the web server keeps its own access log.
 
+## PHP-FPM behind Angie
+
+[Angie](https://en.angie.software/) is a fork of nginx that reads the same configuration, so the server block of
+[PHP-FPM behind nginx](#php-fpm-behind-nginx) works unchanged. Save it as `docker/angie/default.conf` and replace the
+`web` service of that Compose file with this one:
+
+```yaml
+web:
+  image: docker.angie.software/angie:minimal
+  depends_on:
+    app:
+      condition: service_healthy
+  ports:
+    - "127.0.0.1:8080:8080"
+  stop_signal: SIGQUIT
+  volumes:
+    - ./public:/app/public:ro
+    - ./docker/angie/default.conf:/etc/angie/http.d/default.conf:ro
+```
+
+What differs from nginx:
+
+- The image comes from the registry of Angie, `docker.angie.software`. The tag `minimal` holds the server alone;
+  `alpine-latest` adds the loadable modules, such as Brotli, and the Console Light web interface.
+- Angie loads the server blocks of `/etc/angie/http.d/`, not `/etc/nginx/conf.d/`.
+- The image declares no stop signal, and on the `SIGTERM` of `docker stop` Angie closes a request in flight without an
+  answer. `stop_signal: SIGQUIT` makes it finish the request first, as the nginx images do by themselves, for as long as
+  the grace period of the runtime lasts: Docker ends the container ten seconds after the signal, so a request that takes
+  longer needs a longer Compose `stop_grace_period` (see [Stopping](stopping.md#fpm)).
+- There is no unprivileged image: the main process of Angie runs as `root` and its workers as `angie`.
+- `include fastcgi_params` reads the file of Angie, which sends `SERVER_SOFTWARE` as `Angie/<version>`.
+
 ## PHP-FPM health check
 
 The `fpm` flavor has no HTTP endpoint of its own. Its `healthcheck` command, which the Docker `HEALTHCHECK` runs with
