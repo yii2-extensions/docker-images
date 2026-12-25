@@ -156,10 +156,9 @@ rapira_check_settings() {
 
     # The probes need no password, so they stay inside the container (healthcheck.php checks the same)
     if [[ ! "$RAPIRA_STATUS_ADDRESS" =~ ^(127\.[0-9]{1,3}\.[0-9]{1,3}\.[0-9]{1,3}|\[::1\]):([0-9]{1,5})$ ]] \
-        || ((10#${BASH_REMATCH[2]} < 1 || 10#${BASH_REMATCH[2]} > 65535)) \
-        || ((10#${BASH_REMATCH[2]} == RAPIRA_HTTP_PORT)); then
-        log ERROR "RAPIRA_STATUS_ADDRESS must be a loopback IP address with a port other than RAPIRA_HTTP_PORT, such" \
-            "as ${RAPIRA_DEFAULT_STATUS_ADDRESS} or [::1]:2114 (got '${RAPIRA_STATUS_ADDRESS}')"
+        || ((10#${BASH_REMATCH[2]} < 1 || 10#${BASH_REMATCH[2]} > 65535)); then
+        log ERROR "RAPIRA_STATUS_ADDRESS must be a loopback IP address with a port, such as" \
+            "${RAPIRA_DEFAULT_STATUS_ADDRESS} or [::1]:2114 (got '${RAPIRA_STATUS_ADDRESS}')"
         log INFO "Remedy: unset RAPIRA_STATUS_ADDRESS or set the loopback address Rapira serves its probes on"
         exit 1
     fi
@@ -289,6 +288,13 @@ rapira_config_value() {
 
 # Writes RAPIRA_GENERATED_CONFIG for an application without its own file, and logs the mode.
 rapira_generate_config() {
+    # Only here does RAPIRA_HTTP_PORT name the port of the HTTP server
+    if ((10#${RAPIRA_STATUS_ADDRESS##*:} == RAPIRA_HTTP_PORT)); then
+        log ERROR "RAPIRA_STATUS_ADDRESS must name another port than RAPIRA_HTTP_PORT (both ${RAPIRA_HTTP_PORT})"
+        log INFO "Remedy: unset RAPIRA_STATUS_ADDRESS for ${RAPIRA_DEFAULT_STATUS_ADDRESS}, or set another port"
+        exit 1
+    fi
+
     # Root writes there by name, so it takes no directory that another user prepared
     if is_root; then
         rm -rf -- "${YII2_RUN_DIR:?}/rapira"

@@ -297,12 +297,15 @@ post_status() {
 
 @test "worker mode: is not healthy while the workers boot, and serves once they have booted" {
     prepare_mode_app worker
-    start_without_waiting 8080 RAPIRA_MODE=worker RAPIRA_WORKER_COUNT=1 FIXTURE_WORKER_BOOT_SECONDS=6
+    touch "${APP_DIR}/boot-gate"
+    start_without_waiting 8080 RAPIRA_MODE=worker RAPIRA_WORKER_COUNT=1 FIXTURE_WORKER_BOOT_GATE=/app/boot-gate
     wait_for_stderr '"message":"listening on 127.0.0.1:2114"'
 
     run -1 docker exec "$APP" healthcheck
     assert_contains "$output" "Rapira answered 503 for /readyz"
 
+    # The worker boots once the gate is gone
+    rm "${APP_DIR}/boot-gate"
     wait_until_ready
     assert_json "$(http_get /site/index)" '.fixture == "ok"'
 }
@@ -474,6 +477,15 @@ post_status() {
     assert_contains "$(container_stderr)" 'Remedy: add the tables [observability], with listen = "127.0.0.1:2114"'
     run -1 docker exec "$APP" healthcheck
     assert_contains "$output" "does not serve [observability.probes] on RAPIRA_STATUS_ADDRESS"
+}
+
+@test "accepts the default port of RAPIRA_HTTP_PORT in RAPIRA_STATUS_ADDRESS with a rapira.toml that serves another" {
+    write_app_config "$(own_config 9999 | sed 's/127\.0\.0\.1:2114/127.0.0.1:8080/')"
+
+    start_without_waiting 9999 RAPIRA_STATUS_ADDRESS=127.0.0.1:8080
+    wait_until_ready
+
+    assert_json "$(http_get /site/index)" '.fixture == "ok"'
 }
 
 @test "warns about a rapira.toml that serves HTTP on a loopback address, which a published port does not reach" {
