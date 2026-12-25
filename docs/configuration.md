@@ -3,7 +3,7 @@
 Every setting is an environment variable read when the container starts. The default is the value set by the image or,
 when the image does not set the variable, the value the entrypoint falls back to.
 
-This page covers what the five flavors share: the startup sequence and the variables of the entrypoint. The rest lives
+This page covers what the six flavors share: the startup sequence and the variables of the entrypoint. The rest lives
 with its subject:
 
 | Subject                                                            | Page                            |
@@ -12,6 +12,7 @@ with its subject:
 | PHP-FPM health check, pool and status pages (`apache` and `fpm`)   | [`fpm`](fpm.md)                 |
 | RoadRunner and its configuration file                              | [`road-runner`](road-runner.md) |
 | FrankenPHP, its Caddyfile and the worker mode                      | [`frankenphp`](frankenphp.md)   |
+| Rapira, its configuration file and its modes                       | [`rapira`](rapira.md)           |
 | Commands and queue workers                                         | [`cli`](cli.md)                 |
 | The `PHP_*` variables, the variants and Xdebug                     | [PHP](php.md)                   |
 | The container user, the runtime state, a read-only root filesystem | [Users](users.md)               |
@@ -26,15 +27,16 @@ The entrypoint runs these steps in order and then starts the command.
 2. Checks the [application directory](#application-directory), creates the runtime state in `/run/yii2` (`apache`,
    `fpm`) and the application directories, configures Apache (`apache`), checks the PHP-FPM settings (`fpm`) or the
    RoadRunner settings and chooses the RoadRunner configuration file (`road-runner`) or the FrankenPHP settings and
-   Caddyfile (`frankenphp`), fixes permissions (root).
+   Caddyfile (`frankenphp`) or the Rapira settings and writes the Rapira configuration file when the application has
+   none (`rapira`), fixes permissions (root).
 3. Waits for the configured services, when enabled.
 4. Runs `composer install`, unless skipped.
 5. Runs the Yii migrations, when enabled.
 6. Runs the [startup hooks](#startup-hooks) of a derived image, when it adds any.
 7. Starts the image's own process, `supervisord` with Apache and PHP-FPM (`apache`), PHP-FPM (`fpm`), RoadRunner under
-   `tini` (`road-runner`) or FrankenPHP under `tini` (`frankenphp`), or, when a command is given, runs that command
-   instead (under `tini` in `road-runner` and `frankenphp`). The `cli` flavor always has a command, `php -a` by default,
-   and runs it under `tini` (see [Stopping](stopping.md#stopping)).
+   `tini` (`road-runner`), FrankenPHP under `tini` (`frankenphp`) or Rapira under `tini` (`rapira`), or, when a command
+   is given, runs that command instead (under `tini` in `road-runner`, `frankenphp` and `rapira`). The `cli` flavor
+   always has a command, `php -a` by default, and runs it under `tini` (see [Stopping](stopping.md#stopping)).
 
 Step 2 creates `runtime` under `APP_BASE_DIR`, `assets` under its `APP_PUBLIC_DIR` (`runtime` and `web/assets` under
 `/var/www/app` with the defaults) and the directories of `CUSTOM_DIRECTORIES`, and writes the Apache ports and defines
@@ -51,12 +53,13 @@ configuration files.
 | `APP_BASE_DIR`   | `/var/www/app` (`apache`), `/app` (other flavors) | Absolute path of the application; the startup directories, Composer and migrations use it.   |
 | `APP_PUBLIC_DIR` | `web` (`apache`), `public` (other flavors)        | Public directory relative to `APP_BASE_DIR`: the document root, with its `assets` directory. |
 
-The `fpm`, `cli`, `road-runner` and `frankenphp` flavors default to `/app` and `public/`, as the Yii 22.0 basic template
-and the runtime layers of the starter have it, with `WORKDIR /app`; the web server in front of `fpm` serves
-`APP_PUBLIC_DIR` and must see the application at the same path, and the RoadRunner configuration and the Caddyfile of
-the image serve it and run its `index.php`. In the `apache` flavor the defaults are the paths of the earlier releases: a
-container that sets neither variable behaves as before. To mount the application at `/app` with a `public/` directory in
-the `apache` flavor, on an unprivileged HTTP port without HTTPS:
+The `fpm`, `cli`, `road-runner`, `frankenphp` and `rapira` flavors default to `/app` and `public/`, as the Yii 22.0
+basic template and the runtime layers of the starter have it, with `WORKDIR /app`; the web server in front of `fpm`
+serves `APP_PUBLIC_DIR` and must see the application at the same path, and the RoadRunner configuration and the
+Caddyfile of the image, and the Rapira configuration the entrypoint writes, serve it and run its `index.php`. In the
+`apache` flavor the defaults are the paths of the earlier releases: a container that sets neither variable behaves as
+before. To mount the application at `/app` with a `public/` directory in the `apache` flavor, on an unprivileged HTTP
+port without HTTPS:
 
 ```bash
 docker run -d --name app --user "$(id -u):$(id -g)" -p 127.0.0.1:8080:8080 \
@@ -180,10 +183,11 @@ php "${APP_BASE_DIR}/yii" cache/flush-all --interactive=0
   are followed: `/etc/entrypoint.d` may link to another directory and a hook to its file. Each name is resolved once,
   and the file it resolves to is what is checked and run, so a link changed afterwards cannot redirect it.
 - **When.** After the image's own startup steps (application directories, Apache configuration, service wait, Composer,
-  migrations) and before `supervisord`, PHP-FPM, RoadRunner or the command starts. Hooks also run for a one-off command
-  such as `docker run IMAGE php -v` or `./yii migrate`, as those steps do; the command is passed to each hook as its
-  arguments (none when the stack of the `apache`, `fpm` or `road-runner` flavor starts), so a hook can skip work for
-  one-off commands. In the `cli` flavor there is always a command, `php -a` when none is given.
+  migrations) and before `supervisord`, PHP-FPM, RoadRunner, FrankenPHP, Rapira or the command starts. Hooks also run
+  for a one-off command such as `docker run IMAGE php -v` or `./yii migrate`, as those steps do; the command is passed
+  to each hook as its arguments (none when the stack of the `apache`, `fpm`, `road-runner`, `frankenphp` or `rapira`
+  flavor starts), so a hook can skip work for one-off commands. In the `cli` flavor there is always a command, `php -a`
+  when none is given.
 - **How.** Each hook is executed, not sourced: `bash <hook> [command...]` in its own process, with the exported
   container environment (including `APP_BASE_DIR` and `APP_PUBLIC_DIR`) and the container's working directory. It cannot
   change the entrypoint or set variables for Apache and PHP-FPM; use `ENV` in the derived image or the container

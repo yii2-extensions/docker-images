@@ -6,8 +6,9 @@ every image carries.
 ## Tags
 
 Images are published for `linux/amd64` and `linux/arm64` to one package per flavor, `ghcr.io/yii2-extensions/apache`,
-`ghcr.io/yii2-extensions/fpm`, `ghcr.io/yii2-extensions/cli`, `ghcr.io/yii2-extensions/road-runner` and
-`ghcr.io/yii2-extensions/frankenphp`, with the same tags in each.
+`ghcr.io/yii2-extensions/fpm`, `ghcr.io/yii2-extensions/cli`, `ghcr.io/yii2-extensions/road-runner`,
+`ghcr.io/yii2-extensions/frankenphp` and `ghcr.io/yii2-extensions/rapira`, with the same tags in each, except that
+`rapira` has none for PHP 8.3.
 
 | Tag                                 | Example                  | Lifecycle                                                                                   |
 | ----------------------------------- | ------------------------ | ------------------------------------------------------------------------------------------- |
@@ -16,11 +17,12 @@ Images are published for `linux/amd64` and `linux/arm64` to one package per flav
 | `latest`                            | `latest`                 | Rolling: the `prod` variant of PHP 8.5.                                                     |
 
 The `fpm` and `cli` packages start with v2.6.0; their frozen tags exist from that release on. PHP 8.6 tags exist from
-v2.7.0. The `road-runner` package starts with v2.8.0, the `frankenphp` package with v2.10.0.
+v2.7.0. The `road-runner` package starts with v2.8.0, the `frankenphp` package with v2.10.0, the `rapira` package with
+v3.4.0.
 
-- PHP versions: `8.3`, `8.4`, `8.5`, `8.6`. The PHP 8.6 images are thread-safe (ZTS), as upstream builds every PHP 8.6
-  image, and have fewer extensions (see [Variants](php.md#variants)); PHP 8.3 to 8.5 are not thread-safe (NTS), except
-  in the `frankenphp` flavor, which is thread-safe in every version.
+- PHP versions: `8.3` (not in `rapira`), `8.4`, `8.5`, `8.6`. The PHP 8.6 images are thread-safe (ZTS), as upstream
+  builds every PHP 8.6 image, and have fewer extensions (see [Variants](php.md#variants)); PHP 8.3 to 8.5 are not
+  thread-safe (NTS), except in the `frankenphp` and `rapira` flavors, which are thread-safe in every version.
 - Variants: `prod`, `dev`.
 
 Rolling tags move when the release workflow rebuilds them; an existing container does not update itself. Pull the
@@ -86,22 +88,24 @@ The images carry these labels, readable with `docker image inspect --format '{{j
 | `org.opencontainers.image.version`                                 | Release the image was built from (`X.Y.Z`), also on weekly rebuilds; `dev` otherwise.     |
 | `org.opencontainers.image.created`, `revision`                     | Build time and source commit, on every image built by CI.                                 |
 | `org.opencontainers.image.base.name`                               | Upstream image the build starts from, such as `php:8.5-fpm-trixie`.                       |
-| `io.github.yii2-extensions.flavor`                                 | `apache`, `fpm`, `cli`, `road-runner` or `frankenphp`.                                    |
+| `io.github.yii2-extensions.flavor`                                 | `apache`, `fpm`, `cli`, `road-runner`, `frankenphp` or `rapira`.                          |
 | `io.github.yii2-extensions.php.version`, `build.type`              | PHP version (`8.5`) and variant (`prod`, `dev`).                                          |
 | `io.github.yii2-extensions.php.release`                            | Exact PHP release, such as `8.5.14`, on every image built by CI; empty otherwise.         |
-| `io.github.yii2-extensions.php.thread-safety`                      | `zts` for PHP 8.6 and for every `frankenphp` image, `nts` otherwise.                      |
+| `io.github.yii2-extensions.php.thread-safety`                      | `zts` for PHP 8.6 and for every `frankenphp` and `rapira` image, `nts` otherwise.         |
 | `io.github.yii2-extensions.debian.version`                         | `trixie`.                                                                                 |
 | `io.github.yii2-extensions.apache.version`                         | `2.4`, in the `apache` flavor only.                                                       |
 | `io.github.yii2-extensions.roadrunner.version`                     | RoadRunner release of the `rr` binary, such as `3.5.0`, in the `road-runner` flavor only. |
 | `io.github.yii2-extensions.frankenphp.version`                     | FrankenPHP release, such as `1.14.2`, in the `frankenphp` flavor only.                    |
+| `io.github.yii2-extensions.rapira.version`                         | Rapira release, such as `0.12.0`, in the `rapira` flavor only.                            |
 
 In the `apache` flavor, the labels `php.version`, `build.type`, `apache.version`, `debian.version` and `maintainer`,
 without a namespace, keep their values for compatibility; a future major release may remove them, so read the
 `io.github.yii2-extensions.*` keys instead. The other flavors carry the namespaced keys only; the `base.name` of the
-`frankenphp` flavor is the upstream FrankenPHP image, such as `dunglas/frankenphp:1.14.2-php8.5-trixie`. Images of
-v2.5.0 and earlier lack the `io.github.yii2-extensions.*` keys, and their rolling tags lack `version`; images built
-before the flavors lack `io.github.yii2-extensions.flavor` and are all `apache` images. The digest of the base image is
-recorded in the provenance attestation rather than in a label. The image's own creation time
+`frankenphp` flavor is the upstream FrankenPHP image, such as `dunglas/frankenphp:1.14.2-php8.5-trixie`, and that of the
+`rapira` flavor the upstream Rapira image, such as `ghcr.io/rapira-rs/rapira:0.12.0-php8.5-trixie`. Images of v2.5.0 and
+earlier lack the `io.github.yii2-extensions.*` keys, and their rolling tags lack `version`; images built before the
+flavors lack `io.github.yii2-extensions.flavor` and are all `apache` images. The digest of the base image is recorded in
+the provenance attestation rather than in a label. The image's own creation time
 (`docker image inspect --format '{{.Created}}'`) is a fixed date (see [Tags](#tags)); the `created` label is the time of
 the build.
 

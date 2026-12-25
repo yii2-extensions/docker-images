@@ -16,30 +16,32 @@
 </p>
 
 <p align="center">
-    <em>Debian Trixie images for Yii2 applications: Apache 2.4 with PHP-FPM and HTTP/2, PHP-FPM alone, the PHP command line, RoadRunner, and FrankenPHP</em>
+    <em>Debian Trixie images for Yii2 applications: Apache 2.4 with PHP-FPM and HTTP/2, PHP-FPM alone, the PHP command line, RoadRunner, FrankenPHP, and Rapira</em>
 </p>
 <!-- markdownlint-enable MD041 -->
 
 These are container images, not Composer extensions. Use them to run an existing Yii application; they do not create an
 application or install the Yii framework by themselves.
 
-Five flavors cover the usual ways to run PHP. They share the same extensions, variants, user model and entrypoint, which
+Six flavors cover the usual ways to run PHP. They share the same extensions, variants, user model and entrypoint, which
 prepares the application at startup (directories, Composer, migrations, the startup hooks of a derived image) and is
 configured with environment variables.
 
 ## Flavors
 
-| Flavor                               | What runs                                                           | Choose it when                                                     | Image (PHP 8.5 `prod`)                                                                                                               |
-| ------------------------------------ | ------------------------------------------------------------------- | ------------------------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------ |
-| [`apache`](docs/apache.md)           | Apache 2.4 with HTTP/2 and HTTPS in front of PHP-FPM                | One container should serve the application                         | [`ghcr.io/yii2-extensions/apache:8.5-debian-prod`](https://github.com/yii2-extensions/docker-images/pkgs/container/apache)           |
-| [`fpm`](docs/fpm.md)                 | PHP-FPM alone, FastCGI on port 9000                                 | nginx, Angie or another web server runs in its own container       | [`ghcr.io/yii2-extensions/fpm:8.5-debian-prod`](https://github.com/yii2-extensions/docker-images/pkgs/container/fpm)                 |
-| [`road-runner`](docs/road-runner.md) | [RoadRunner](https://roadrunner.dev/) with long-running PHP workers | The application runs a RoadRunner worker loop                      | [`ghcr.io/yii2-extensions/road-runner:8.5-debian-prod`](https://github.com/yii2-extensions/docker-images/pkgs/container/road-runner) |
-| [`frankenphp`](docs/frankenphp.md)   | [FrankenPHP](https://frankenphp.dev/), in classic or worker mode    | One process should serve HTTP and run PHP, with or without workers | [`ghcr.io/yii2-extensions/frankenphp:8.5-debian-prod`](https://github.com/yii2-extensions/docker-images/pkgs/container/frankenphp)   |
-| [`cli`](docs/cli.md)                 | The PHP command line                                                | Console commands, queue workers and CI jobs                        | [`ghcr.io/yii2-extensions/cli:8.5-debian-prod`](https://github.com/yii2-extensions/docker-images/pkgs/container/cli)                 |
+| Flavor                               | What runs                                                           | Choose it when                                                                  | Image (PHP 8.5 `prod`)                                                                                                               |
+| ------------------------------------ | ------------------------------------------------------------------- | ------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------ |
+| [`apache`](docs/apache.md)           | Apache 2.4 with HTTP/2 and HTTPS in front of PHP-FPM                | One container should serve the application                                      | [`ghcr.io/yii2-extensions/apache:8.5-debian-prod`](https://github.com/yii2-extensions/docker-images/pkgs/container/apache)           |
+| [`fpm`](docs/fpm.md)                 | PHP-FPM alone, FastCGI on port 9000                                 | nginx, Angie or another web server runs in its own container                    | [`ghcr.io/yii2-extensions/fpm:8.5-debian-prod`](https://github.com/yii2-extensions/docker-images/pkgs/container/fpm)                 |
+| [`road-runner`](docs/road-runner.md) | [RoadRunner](https://roadrunner.dev/) with long-running PHP workers | The application runs a RoadRunner worker loop                                   | [`ghcr.io/yii2-extensions/road-runner:8.5-debian-prod`](https://github.com/yii2-extensions/docker-images/pkgs/container/road-runner) |
+| [`frankenphp`](docs/frankenphp.md)   | [FrankenPHP](https://frankenphp.dev/), in classic or worker mode    | One process should serve HTTP and run PHP, with or without workers              | [`ghcr.io/yii2-extensions/frankenphp:8.5-debian-prod`](https://github.com/yii2-extensions/docker-images/pkgs/container/frankenphp)   |
+| [`rapira`](docs/rapira.md)           | [Rapira](https://rapira.rs/), in classic, worker or dispatcher mode | One process should serve HTTP and run PHP 8.4 or newer, with or without workers | [`ghcr.io/yii2-extensions/rapira:8.5-debian-prod`](https://github.com/yii2-extensions/docker-images/pkgs/container/rapira)           |
+| [`cli`](docs/cli.md)                 | The PHP command line                                                | Console commands, queue workers and CI jobs                                     | [`ghcr.io/yii2-extensions/cli:8.5-debian-prod`](https://github.com/yii2-extensions/docker-images/pkgs/container/cli)                 |
 
-Every flavor is published for PHP 8.3, 8.4, 8.5 and 8.6, on `linux/amd64` and `linux/arm64`, as `prod` and as `dev`,
-which is `prod` plus Xdebug, Node.js and npm. A tag is `<php>-debian-<variant>`, rebuilt every week with the latest PHP
-and Debian patches, or `<php>-debian-<variant>-v<version>`, frozen at release; see [tags](docs/tags.md).
+Every flavor is published for PHP 8.3, 8.4, 8.5 and 8.6 (`rapira` for 8.4 and newer), on `linux/amd64` and
+`linux/arm64`, as `prod` and as `dev`, which is `prod` plus Xdebug, Node.js and npm. A tag is `<php>-debian-<variant>`,
+rebuilt every week with the latest PHP and Debian patches, or `<php>-debian-<variant>-v<version>`, frozen at release;
+see [tags](docs/tags.md).
 
 ## Quick start
 
@@ -62,6 +64,15 @@ docker run -d --name app --user "$(id -u):$(id -g)" -p 127.0.0.1:8080:80 -p 127.
 ```bash
 docker run -d --name app --user "$(id -u):$(id -g)" -p 127.0.0.1:8080:8080 -v "$PWD":/app \
     ghcr.io/yii2-extensions/frankenphp:8.5-debian-dev
+```
+
+**`rapira`** serves `public/` on `http://localhost:8080` and runs `public/index.php` for every request; its worker and
+dispatcher modes keep a Yii application in memory with
+[`yii2-extensions/rapira`](https://github.com/yii2-extensions/rapira):
+
+```bash
+docker run -d --name app --user "$(id -u):$(id -g)" -p 127.0.0.1:8080:8080 -v "$PWD":/app \
+    ghcr.io/yii2-extensions/rapira:8.5-debian-dev
 ```
 
 **`road-runner`** serves `public/` on `http://localhost:8080` through PHP workers; the application provides the worker,
@@ -116,18 +127,19 @@ RUN composer install --no-dev --optimize-autoloader --no-interaction --no-progre
 Every setting is an environment variable read when the container starts. These are the ones most projects touch; the
 [configuration reference](docs/configuration.md) and the page of each flavor list them all.
 
-| Variable                | Default                                           | Description                                                         |
-| ----------------------- | ------------------------------------------------- | ------------------------------------------------------------------- |
-| `APP_BASE_DIR`          | `/var/www/app` (`apache`), `/app` (other flavors) | Application directory: startup steps, Composer, migrations.         |
-| `APP_PUBLIC_DIR`        | `web` (`apache`), `public` (other flavors)        | Public directory, relative to `APP_BASE_DIR`.                       |
-| `SKIP_COMPOSER_INSTALL` | `true` for `prod` and `cli`, `false` otherwise    | Skip `composer install` at startup.                                 |
-| `YII_RUN_MIGRATIONS`    | `false`                                           | Run `yii migrate` at startup.                                       |
-| `WAIT_FOR_SERVICES`     | `false`                                           | Wait for the `DB_*_HOST` services before starting.                  |
-| `PHP_MEMORY_LIMIT`      | `256M`                                            | PHP memory limit of requests and commands.                          |
-| `PHP_DATE_TIMEZONE`     | `UTC`                                             | PHP time zone of requests and commands.                             |
-| `APACHE_SSL_ENABLED`    | `true`                                            | `apache`: HTTPS with HTTP/2 on `APACHE_HTTPS_PORT`.                 |
-| `FRANKENPHP_MODE`       | `classic`                                         | `frankenphp`: `worker` boots the entry script once per worker.      |
-| `XDEBUG_MODE`           | unset                                             | `dev`: the standard Xdebug variable, such as `debug` or `coverage`. |
+| Variable                | Default                                           | Description                                                                |
+| ----------------------- | ------------------------------------------------- | -------------------------------------------------------------------------- |
+| `APP_BASE_DIR`          | `/var/www/app` (`apache`), `/app` (other flavors) | Application directory: startup steps, Composer, migrations.                |
+| `APP_PUBLIC_DIR`        | `web` (`apache`), `public` (other flavors)        | Public directory, relative to `APP_BASE_DIR`.                              |
+| `SKIP_COMPOSER_INSTALL` | `true` for `prod` and `cli`, `false` otherwise    | Skip `composer install` at startup.                                        |
+| `YII_RUN_MIGRATIONS`    | `false`                                           | Run `yii migrate` at startup.                                              |
+| `WAIT_FOR_SERVICES`     | `false`                                           | Wait for the `DB_*_HOST` services before starting.                         |
+| `PHP_MEMORY_LIMIT`      | `256M`                                            | PHP memory limit of requests and commands.                                 |
+| `PHP_DATE_TIMEZONE`     | `UTC`                                             | PHP time zone of requests and commands.                                    |
+| `APACHE_SSL_ENABLED`    | `true`                                            | `apache`: HTTPS with HTTP/2 on `APACHE_HTTPS_PORT`.                        |
+| `FRANKENPHP_MODE`       | `classic`                                         | `frankenphp`: `worker` boots the entry script once per worker.             |
+| `RAPIRA_MODE`           | `classic`                                         | `rapira`: `worker` or `dispatcher` boots the entry script once per worker. |
+| `XDEBUG_MODE`           | unset                                             | `dev`: the standard Xdebug variable, such as `debug` or `coverage`.        |
 
 ## Documentation
 
@@ -139,6 +151,7 @@ Every setting is an environment variable read when the container starts. These a
   [`fpm`](https://github.com/yii2-extensions/docker-images/blob/main/docs/fpm.md),
   [`road-runner`](https://github.com/yii2-extensions/docker-images/blob/main/docs/road-runner.md),
   [`frankenphp`](https://github.com/yii2-extensions/docker-images/blob/main/docs/frankenphp.md),
+  [`rapira`](https://github.com/yii2-extensions/docker-images/blob/main/docs/rapira.md),
   [`cli`](https://github.com/yii2-extensions/docker-images/blob/main/docs/cli.md).
 - 🐘 [PHP](https://github.com/yii2-extensions/docker-images/blob/main/docs/php.md): variants, the `PHP_*` settings and
   Xdebug.

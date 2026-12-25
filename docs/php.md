@@ -20,7 +20,8 @@ Server drivers, are [optional](extensions.md#optional-extensions).
   (`zend.assertions=1`).
 
 The `frankenphp` flavor serves its requests without the JIT in every variant, and with Xdebug a worker of its worker
-mode is debugged at its boot only; see [FrankenPHP](frankenphp.md).
+mode is debugged at its boot only; see [FrankenPHP](frankenphp.md). The `rapira` flavor, which has no PHP 8.3 image,
+serves its requests without the JIT as well; see [Rapira](rapira.md).
 
 The PHP 8.6 images add mbstring, which PHP 8.6 no longer bundles, and leave out the extensions whose latest release does
 not build on PHP 8.6 yet: apcu, imagick, redis and xdebug. Their 8.6 `dev` images therefore have no Xdebug. Each one
@@ -36,13 +37,13 @@ Compressed size of the PHP 8.5 images:
 ## PHP settings
 
 These values apply to the requests of the server of every flavor: PHP-FPM in `apache` and `fpm`, FrankenPHP in
-`frankenphp` and the workers of `road-runner`. The server reads them from `/usr/local/etc/php/server.d/server.ini`, a
-directory that only the server scans: the process that starts it adds the directory to `PHP_INI_SCAN_DIR`, after a value
-set for the container. Each default is written there once, as `${VAR:-default}`, so the image environment
-(`docker inspect`) does not list these variables. A variable that is unset or removed from the container environment
-(`-e PHP_MEMORY_LIMIT` or Compose `environment: [PHP_MEMORY_LIMIT]` while it is unset on the host) takes the default of
-this table; an empty value is passed to PHP as it is: an empty `PHP_DISABLE_FUNCTIONS` disables nothing, an empty
-`PHP_MEMORY_LIMIT` makes PHP warn and keep its own 128M.
+`frankenphp`, Rapira in `rapira` and the workers of `road-runner`. The server reads them from
+`/usr/local/etc/php/server.d/server.ini`, a directory that only the server scans: the process that starts it adds the
+directory to `PHP_INI_SCAN_DIR`, after a value set for the container. Each default is written there once, as
+`${VAR:-default}`, so the image environment (`docker inspect`) does not list these variables. A variable that is unset
+or removed from the container environment (`-e PHP_MEMORY_LIMIT` or Compose `environment: [PHP_MEMORY_LIMIT]` while it
+is unset on the host) takes the default of this table; an empty value is passed to PHP as it is: an empty
+`PHP_DISABLE_FUNCTIONS` disables nothing, an empty `PHP_MEMORY_LIMIT` makes PHP warn and keep its own 128M.
 
 Commands (`docker run IMAGE php ...`, `docker exec`, the `cli` flavor, Composer, the programs of supervisord) read
 `conf.d` only. Of these variables they read `PHP_MEMORY_LIMIT` and `PHP_DATE_TIMEZONE`
@@ -65,6 +66,9 @@ process, which runs without these limits whatever an ini file says (`ROADRUNNER_
 container stops). `zz-road-runner.ini` follows `server.ini` in the same directory: `display_errors` is always off there,
 whatever `PHP_DISPLAY_ERRORS` says, and each error reaches RoadRunner's log through `PHP_LOG_ERRORS` (see
 [RoadRunner](road-runner.md)).
+
+In `rapira`, `PHP_ERROR_LOG` is empty by default: PHP hands its errors to Rapira, which logs them as JSON lines on
+standard error (see [Rapira](rapira.md#php-settings-health-check-and-logs)).
 
 | Variable                     | Default                                           |
 | ---------------------------- | ------------------------------------------------- |
@@ -121,10 +125,10 @@ Two image variables set the Xdebug settings that `XDEBUG_CONFIG` cannot:
 | `PHP_XDEBUG_CONNECT_TIMEOUT_MS` | `200`     | [`xdebug.connect_timeout_ms`](https://xdebug.org/docs/all_settings#connect_timeout_ms) |
 
 The `php.ini` of `dev` reads them, so they apply the same way to commands, `docker exec`, PHP-FPM requests, RoadRunner
-workers and FrankenPHP in both modes; each PHP process reads them when it starts. Unset, they keep Xdebug's defaults,
-which is the behavior of earlier releases. An empty `PHP_XDEBUG_START_WITH_REQUEST` starts no session, as the default
-does without a trigger; an empty `PHP_XDEBUG_CONNECT_TIMEOUT_MS` gives up at once (`waited: 0 ms`). `prod` and the PHP
-8.6 images, which have no Xdebug, ignore both without a warning.
+workers, FrankenPHP in both modes and Rapira; each PHP process reads them when it starts. Unset, they keep Xdebug's
+defaults, which is the behavior of earlier releases. An empty `PHP_XDEBUG_START_WITH_REQUEST` starts no session, as the
+default does without a trigger; an empty `PHP_XDEBUG_CONNECT_TIMEOUT_MS` gives up at once (`waited: 0 ms`). `prod` and
+the PHP 8.6 images, which have no Xdebug, ignore both without a warning.
 
 `PHP_XDEBUG_START_WITH_REQUEST=yes` with `XDEBUG_MODE=debug` connects to the IDE at every request and command, without a
 trigger. When no IDE listens and the host does not refuse the connection, each request waits the whole timeout and logs
