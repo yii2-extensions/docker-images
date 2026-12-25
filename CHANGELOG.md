@@ -8,6 +8,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## v3.4.0 Under development
 
 - docs: add PHP-FPM behind Angie to the `fpm` guide; `CONTRACT_WEB_CONFIG` lets the `fpm` tests run with Angie in front.
+- feat: add the `rapira` flavor, Rapira `0.12.0` serving HTTP in classic, worker or dispatcher mode, for PHP 8.4 and newer.
 
 ## v3.3.0 December 19, 2026
 

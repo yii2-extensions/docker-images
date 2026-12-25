@@ -2,7 +2,7 @@
 # Yii2 Docker - Build definition for docker buildx bake
 #
 # Every flavor (FLAVORS) is its own image repository, NAMESPACE/<flavor>, built from the Dockerfile target of the same
-# name for every PHP version and variant (dot replaced by dash):
+# name for every PHP version it supports and variant (dot replaced by dash):
 #   image-<flavor>-<php>-<variant>   tagged image
 #   digest-<flavor>-<php>-<variant>  untagged image pushed by digest (CI manifest merge)
 #
@@ -62,10 +62,15 @@ variable "SOURCE_DATE_EPOCH" {
 }
 
 # Image flavors, each a Dockerfile target and an image repository: Apache in front of PHP-FPM, PHP-FPM alone, the PHP
-# command line, RoadRunner, and FrankenPHP. Their titles, descriptions and io.github.yii2-extensions.flavor labels live
-# in the Dockerfile.
+# command line, RoadRunner, FrankenPHP, and Rapira. Their titles, descriptions and io.github.yii2-extensions.flavor
+# labels live in the Dockerfile.
 variable "FLAVORS" {
-  default = ["apache", "fpm", "cli", "road-runner", "frankenphp"]
+  default = ["apache", "fpm", "cli", "road-runner", "frankenphp", "rapira"]
+}
+
+# Flavors not built for a PHP version, as "<flavor>-<version>": Rapira publishes no image for PHP 8.3.
+variable "UNSUPPORTED" {
+  default = ["rapira-8.3"]
 }
 
 # RoadRunner release copied into the road-runner flavor (ghcr.io/roadrunner-server/roadrunner:<version>); also the
@@ -79,6 +84,13 @@ variable "ROADRUNNER_VERSION" {
 # Dependabot does not track it.
 variable "FRANKENPHP_VERSION" {
   default = "1.14.2"
+}
+
+# Rapira release of the rapira flavor, whose upstream image ghcr.io/rapira-rs/rapira:<version>-php<PHP>-trixie is the
+# base of its extension stages; also the default of the Dockerfile's RAPIRA_VERSION argument, keep both the same.
+# Dependabot does not track it.
+variable "RAPIRA_VERSION" {
+  default = "0.12.0"
 }
 
 # Supported PHP versions. "base" is the tag prefix of the upstream php image; a version whose "base" differs from
@@ -118,6 +130,12 @@ function "repository" {
   result = flavor == "apache" && IMAGE != "" ? IMAGE : "${NAMESPACE}/${flavor}"
 }
 
+# Whether a flavor is built for a PHP version.
+function "supports" {
+  params = [flavor, php]
+  result = !contains(UNSUPPORTED, "${flavor}-${php.version}")
+}
+
 # Target name suffix of a PHP version and variant, such as 8-5-prod.
 function "slug" {
   params = [php, variant]
@@ -125,7 +143,7 @@ function "slug" {
 }
 
 # Build arguments of an image: those of its PHP version and variant, the RoadRunner release of road-runner, and the
-# FrankenPHP release of frankenphp with the upstream image its extension stages start from.
+# FrankenPHP or Rapira release of frankenphp and rapira with the upstream image their extension stages start from.
 function "build_args" {
   params = [flavor, php, variant]
   result = merge(
@@ -137,6 +155,7 @@ function "build_args" {
     php.args,
     flavor == "road-runner" ? { ROADRUNNER_VERSION = ROADRUNNER_VERSION } : {},
     flavor == "frankenphp" ? { FRANKENPHP_VERSION = FRANKENPHP_VERSION, PHP_UPSTREAM = "frankenphp" } : {},
+    flavor == "rapira" ? { RAPIRA_VERSION = RAPIRA_VERSION, PHP_UPSTREAM = "rapira" } : {},
   )
 }
 
@@ -179,29 +198,31 @@ target "_common" {
 # Tagged images.
 target "image" {
   inherits = ["_common"]
-  name     = "image-${flavor}-${slug(php, variant)}"
+  name     = "image-${build.flavor}-${slug(build.php, variant)}"
   matrix = {
-    flavor  = FLAVORS
-    php     = PHP
+    build = flatten([
+      for flavor in FLAVORS : [for php in PHP : { flavor = flavor, php = php } if supports(flavor, php)]
+    ])
     variant = VARIANTS
   }
-  target = flavor
-  args   = build_args(flavor, php, variant)
-  tags   = image_tags(flavor, php, variant)
+  target = build.flavor
+  args   = build_args(build.flavor, build.php, variant)
+  tags   = image_tags(build.flavor, build.php, variant)
 }
 
 # Per-architecture images pushed by digest, merged into a manifest list by CI.
 target "digest" {
   inherits = ["_common"]
-  name     = "digest-${flavor}-${slug(php, variant)}"
+  name     = "digest-${build.flavor}-${slug(build.php, variant)}"
   matrix = {
-    flavor  = FLAVORS
-    php     = PHP
+    build = flatten([
+      for flavor in FLAVORS : [for php in PHP : { flavor = flavor, php = php } if supports(flavor, php)]
+    ])
     variant = VARIANTS
   }
-  target = flavor
-  args   = build_args(flavor, php, variant)
-  output = digest_output(flavor)
+  target = build.flavor
+  args   = build_args(build.flavor, build.php, variant)
+  output = digest_output(build.flavor)
 }
 
 # Stable images of every flavor; experimental versions are built by naming their targets explicitly.
@@ -210,7 +231,7 @@ group "default" {
     for flavor in FLAVORS : [
       for php in PHP : [
         for variant in VARIANTS : "image-${flavor}-${slug(php, variant)}"
-      ] if php.base == php.version
+      ] if php.base == php.version && supports(flavor, php)
     ]
   ])
 }

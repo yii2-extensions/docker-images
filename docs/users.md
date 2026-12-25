@@ -1,8 +1,8 @@
 # Users and privileges
 
 The whole stack runs as the container user: the entrypoint, then `supervisord`, Apache and PHP-FPM (`apache`), PHP-FPM
-(`fpm`), RoadRunner and its workers (`road-runner`), FrankenPHP (`frankenphp`) or the command (`cli`). The default and
-arbitrary-UID modes run without root; root mode is an explicit choice:
+(`fpm`), RoadRunner and its workers (`road-runner`), FrankenPHP (`frankenphp`), Rapira (`rapira`) or the command
+(`cli`). The default and arbitrary-UID modes run without root; root mode is an explicit choice:
 
 - **`www-data`** (default, the image declares `USER www-data`).
 - **Any UID**, with `--user <uid>:<gid>` or Compose `user:`. The UID needs no account in the image, so files created in
@@ -10,8 +10,8 @@ arbitrary-UID modes run without root; root mode is an explicit choice:
   application directory is not writable it says so and names the remedy.
 - **Root**, as an explicit opt-in with `--user root`: the entrypoint initializes as root (directories, `FIX_PERMS`
   before a Composer install), then Apache and PHP-FPM drop their workers to `www-data`, as in v1, and RoadRunner starts
-  as `www-data` with its workers, as does FrankenPHP; a `cli` command runs as root. Nothing root sources, executes or
-  loads may be written by `www-data`, and the generated private key is readable by root only.
+  as `www-data` with its workers, as do FrankenPHP and Rapira; a `cli` command runs as root. Nothing root sources,
+  executes or loads may be written by `www-data`, and the generated private key is readable by root only.
 
 Runtime state (pid files, sockets, the Apache runtime environment, generated certificates, PHP sessions and temporary
 files) lives under `/run/yii2` and is created at every start for the running user. In the two non-root modes no process
@@ -29,17 +29,19 @@ of the `apache` flavor only keep `user=` lines in root mode.
 | `/run/yii2/supervisor` | `supervisord` pid file and control socket                                      | `apache`        |
 | `/run/yii2/ssl`        | Generated self-signed certificate and key                                      | `apache`        |
 | `/run/yii2/sessions`   | PHP sessions (`PHP_SESSION_PATH`)                                              | every server    |
+| `/run/yii2/rapira`     | Rapira configuration file the entrypoint writes                                | `rapira`        |
 | `/run/yii2/tmp`        | PHP upload and temporary files                                                 | `apache`, `fpm` |
 | `/run/yii2/home/<uid>` | Home of one user for `composer`, `npm` and `npx` (see below)                   | every flavor    |
 
 The entrypoint creates the directories of its flavor at every start for the running user; in root mode they belong to
 root, except `sessions` and `tmp`, which belong to `www-data`, and `home`, which every user can add its own directory
-to. The private homes are created on first use (see below). Apart from them and the sessions of `road-runner` and
-`frankenphp`, the `cli`, `road-runner` and `frankenphp` flavors keep no state there: the command line uses `/tmp`,
-RoadRunner talks to its workers through pipes, and FrankenPHP keeps Caddy's state and PHP's temporary files in `/tmp`.
-`/etc/apache2/envvars` sources `runtime.env` only when the calling user owns it, so run `docker exec` as the container
-user (the default) to get the same Apache configuration. In root mode nothing that root sources, executes or loads as
-configuration is writable by `www-data`; in the non-root modes no process can become root.
+to. The private homes are created on first use (see below). Apart from them, the sessions of `road-runner`, `frankenphp`
+and `rapira`, and the configuration file of `rapira`, the `cli`, `road-runner`, `frankenphp` and `rapira` flavors keep
+no state there: the command line uses `/tmp`, RoadRunner talks to its workers through pipes, FrankenPHP keeps Caddy's
+state and PHP's temporary files in `/tmp`, and Rapira PHP's temporary files. `/etc/apache2/envvars` sources
+`runtime.env` only when the calling user owns it, so run `docker exec` as the container user (the default) to get the
+same Apache configuration. In root mode nothing that root sources, executes or loads as configuration is writable by
+`www-data`; in the non-root modes no process can become root.
 
 In the `apache` flavor `supervisord` logs one `CRIT` line at startup,
 `Server 'unix_http_server' running without any HTTP authentication checking`: its control socket,
@@ -77,12 +79,14 @@ remedy when a configured port is privileged for the running user. PHP-FPM of the
 every address of the container, for the web server on the same network; never publish that port. RoadRunner of the
 `road-runner` flavor serves HTTP on `ROADRUNNER_HTTP_ADDRESS` (port 8080 on every address by default) and its status
 plugin on loopback port 2114. FrankenPHP of the `frankenphp` flavor serves HTTP on `FRANKENPHP_HTTP_PORT` (8080) on
-every address, its admin API nowhere by default.
+every address, its admin API nowhere by default. Rapira of the `rapira` flavor serves HTTP on `RAPIRA_HTTP_PORT` (8080)
+on every IPv4 address and its probes on loopback port 2114.
 
 The `frankenphp` flavor runs as any user with no capability and with `no-new-privileges`
 (`--cap-drop ALL --security-opt no-new-privileges`), because the image removes the file capability that upstream gives
 the FrankenPHP binary to bind ports below 1024; with a read-only root filesystem it needs `--tmpfs /tmp` and
 `--tmpfs /run/yii2:mode=1777` (the PHP sessions), as the other servers do. Root mode needs the capabilities that let
-root hand FrankenPHP to `www-data`.
+root hand FrankenPHP to `www-data`. The same holds for the `rapira` flavor, whose upstream binary has no file
+capability.
 
 [Back to documentation](../README.md#documentation)

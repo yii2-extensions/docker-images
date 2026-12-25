@@ -22,6 +22,10 @@ How Docker learns that a container is ready, and what happens to the requests in
   `/.healthz`, which the Caddyfile answers itself, without PHP, to the loopback address only, and says why when it
   fails: no answer (FrankenPHP not running, or a Caddyfile that listens elsewhere) or the status of the answer (a
   Caddyfile that does not answer the path). Workers that cannot boot end the container.
+- `rapira`: the `healthcheck` command asks Rapira's readiness probe, `/readyz` on `RAPIRA_STATUS_ADDRESS`, which answers
+  200, without PHP, while at least one worker serves or waits for a request, and says why when it fails: no answer
+  (Rapira not running, or a configuration file that does not serve the probes on that address) or the status of the
+  answer (503 while no worker is ready). Workers that cannot boot end the container.
 
 The `HEALTHCHECK` probes every 30 seconds with a 5-second timeout and reports unhealthy after 3 failures in a row.
 During the first 40 seconds (the start period) failures do not count and it probes every second (the start interval), so
@@ -32,7 +36,8 @@ one by one and keeps the probe when it sets no `test`.
 ## Stopping
 
 `docker stop` stops every flavor within Docker's and Compose's default 10-second grace period, in every user mode; the
-`apache`, `fpm`, `road-runner` and `frankenphp` flavors let the requests in flight finish and exit with status 0.
+`apache`, `fpm`, `road-runner`, `frankenphp` and `rapira` flavors let the requests in flight finish and exit with
+status 0.
 
 `docker stop`, `docker compose stop` and `docker compose down` send the image's `STOPSIGNAL` to the container's main
 process, which differs by flavor.
@@ -174,5 +179,43 @@ still ends a request that runs longer, stop or not.
 
 A command given to `docker run` runs under `tini` instead of FrankenPHP, without `yii2-frankenphp`, and receives
 `SIGTERM` itself.
+
+### `rapira`
+
+The stop signal is `SIGTERM`. Rapira runs under `tini`, the container's main process, which passes the signal on and
+reaps the processes that PHP code leaves behind; between the two, the image's `yii2-rapira` script passes the signal on
+to Rapira and bounds the stop. Rapira stops accepting connections, lets the requests in flight finish, in every mode,
+and exits with status 0, in every user mode: without requests in flight a stop takes well under a second, with a
+three-second request in flight about as long as the request.
+
+When Rapira still runs `RAPIRA_STOP_TIMEOUT` seconds after the stop signal (default `7`), `yii2-rapira` logs a warning
+(`Rapira was still running 7 seconds after the stop signal`, naming the variable) and sends `SIGTERM` again, on which
+Rapira exits at once. The requests still running are cut: their clients get no answer, the connection closes. The
+container exits with status 143 within a second of the bound, inside the 10-second grace period of `docker stop` and
+Compose, in every user mode. A second stop signal from outside, such as a second `docker kill --signal TERM`, cuts the
+requests at once in the same way.
+
+| Status | Stop                                                                                             |
+| ------ | ------------------------------------------------------------------------------------------------ |
+| `0`    | Every request ended before `RAPIRA_STOP_TIMEOUT`, with its whole answer.                         |
+| `143`  | A request still ran at `RAPIRA_STOP_TIMEOUT`, or at a second stop signal, and was cut.           |
+| `137`  | The runtime killed the container: its grace period ended first, or `RAPIRA_STOP_TIMEOUT` is `0`. |
+
+Rapira has a deadline of its own, `server.stop_timeout_secs`: it cuts the requests five seconds before it and exits with
+status 0. The file the entrypoint writes sets it 10 seconds later than `RAPIRA_STOP_TIMEOUT`, so it never comes first;
+an application's own `rapira.toml` must do the same, or a cut request ends with status 0 (see
+[An application's own file](rapira.md#an-applications-own-file)). Rapira exits with status 1 when its configuration file
+is invalid and with status 70 when the workers cannot boot.
+
+To give requests more time, raise `RAPIRA_STOP_TIMEOUT` together with the grace period of the runtime, keeping the
+latter at least two seconds longer: for example `RAPIRA_STOP_TIMEOUT=25` with `docker stop --time 30`, Compose
+`stop_grace_period: 30s` or Kubernetes `terminationGracePeriodSeconds: 30`. `RAPIRA_STOP_TIMEOUT=0` sets no bound:
+Rapira waits for the requests until the runtime kills the container, or until its own deadline, which the entrypoint
+then sets to its maximum, 24 hours. The entrypoint stops with a remedy when the value is not a number of seconds up to
+86390, takes the default when it is empty or removed from the container environment, and logs the bound at every start.
+`max_execution_time` (`PHP_MAX_EXECUTION_TIME`, default `30`) still ends a request that runs longer, stop or not.
+
+A command given to `docker run` runs under `tini` instead of Rapira, without `yii2-rapira`, and receives `SIGTERM`
+itself.
 
 [Back to documentation](../README.md#documentation)

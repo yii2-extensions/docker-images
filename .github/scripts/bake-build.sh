@@ -119,6 +119,7 @@ declare -A releases=()
 for target in "${targets[@]}"; do
     upstream="$(jq -r --arg t "$target" '.target[$t].args | select(.PHP_BASE_TAG != null)
         | if .PHP_UPSTREAM == "frankenphp" then "dunglas/frankenphp:\(.FRANKENPHP_VERSION)-php\(.PHP_BASE_TAG)-trixie"
+        elif .PHP_UPSTREAM == "rapira" then "ghcr.io/rapira-rs/rapira:\(.RAPIRA_VERSION)-php\(.PHP_BASE_TAG)-trixie"
         else "php:\(.PHP_BASE_TAG)-fpm-trixie" end' <<<"$bake_json")"
     [[ -n "$upstream" ]] || continue
     if [[ -z "${releases[$upstream]:-}" ]]; then

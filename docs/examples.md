@@ -1,10 +1,10 @@
 # Use the images with an application
 
 The commands below assume the `apache` container of the [quick start](../README.md#quick-start), named `app`, with the
-application mounted at `/var/www/app`. The `fpm`, `cli`, `road-runner` and `frankenphp` flavors mount it at `/app`, and
-the page of each flavor has its own Compose file and checks: [`apache`](apache.md), [`fpm`](fpm.md),
-[`road-runner`](road-runner.md), [`frankenphp`](frankenphp.md), [`cli`](cli.md). Use your actual container name for
-another environment.
+application mounted at `/var/www/app`. The `fpm`, `cli`, `road-runner`, `frankenphp` and `rapira` flavors mount it at
+`/app`, and the page of each flavor has its own Compose file and checks: [`apache`](apache.md), [`fpm`](fpm.md),
+[`road-runner`](road-runner.md), [`frankenphp`](frankenphp.md), [`rapira`](rapira.md), [`cli`](cli.md). Use your actual
+container name for another environment.
 
 ## Composer and console commands
 

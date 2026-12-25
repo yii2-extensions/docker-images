@@ -86,9 +86,9 @@ COPY --chmod=0755 docker/entrypoint.d/ /etc/entrypoint.d/
 ```
 
 The entrypoint runs every `*.sh` file there in version order of the names (`9-a.sh` before `10-b.sh`), after its own
-steps and before the stack (`supervisord`, PHP-FPM, RoadRunner, FrankenPHP) or the command starts, as the container
-user, with the command as arguments; a hook that fails stops the container. Symbolic links are followed, and the file a
-hook resolves to is what runs. In root mode it runs a hook only when that file, the hook directory and every directory
-above them belong to root and only root can write them. See [startup hooks](configuration.md#startup-hooks).
+steps and before the stack (`supervisord`, PHP-FPM, RoadRunner, FrankenPHP, Rapira) or the command starts, as the
+container user, with the command as arguments; a hook that fails stops the container. Symbolic links are followed, and
+the file a hook resolves to is what runs. In root mode it runs a hook only when that file, the hook directory and every
+directory above them belong to root and only root can write them. See [startup hooks](configuration.md#startup-hooks).
 
 [Back to documentation](../README.md#documentation)

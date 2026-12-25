@@ -97,8 +97,9 @@ jobs:
         run: bash ../ci/.github/scripts/bake-matrix.sh image
 
   # One job per PHP version and architecture builds and tests the images of every flavor, which share their extension
-  # stages (and the fpm and cli images their root filesystem layer; the frankenphp images build the same extension
-  # stages on their own upstream image): two images per flavor, ten in all.
+  # stages (and the fpm and cli images their root filesystem layer; the frankenphp and rapira images build the same
+  # extension stages on their own upstream image): two images per flavor, twelve in all, ten for PHP 8.3, which has no
+  # rapira image.
   build:
     name: PHP ${{ matrix.php.version }} ${{ matrix.arch }}
     needs: matrix

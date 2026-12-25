@@ -8,13 +8,14 @@ metadata:
 
 # Run and validate a Yii Docker environment
 
-Use the application's instructions and actual PHP/Composer constraints. These are PHP images in five flavors, not a Yii
+Use the application's instructions and actual PHP/Composer constraints. These are PHP images in six flavors, not a Yii
 installer or Composer package: `apache` (Apache in front of PHP-FPM), `fpm` (PHP-FPM alone, FastCGI on port 9000 behind
 a web server in another container), `cli` (the PHP command line), `road-runner` (RoadRunner serving HTTP on port 8080
-through PHP worker processes) and `frankenphp` (FrankenPHP serving HTTP on port 8080, in classic or worker mode), each
-its own package (`ghcr.io/yii2-extensions/<flavor>`) with the same tags; the `io.github.yii2-extensions.flavor` label
-names it, and an image without that label is an `apache` image. Do not change Dockerfiles, daemon configuration or
-release workflows just to make a local validation pass.
+through PHP worker processes), `frankenphp` (FrankenPHP serving HTTP on port 8080, in classic or worker mode) and
+`rapira` (Rapira serving HTTP on port 8080, in classic, worker or dispatcher mode, for PHP 8.4 and newer), each its own
+package (`ghcr.io/yii2-extensions/<flavor>`) with the same tags; the `io.github.yii2-extensions.flavor` label names it,
+and an image without that label is an `apache` image. Do not change Dockerfiles, daemon configuration or release
+workflows just to make a local validation pass.
 
 ## Consult the canonical guides
 
@@ -33,7 +34,8 @@ Read the matching `README.md` and only the relevant guide:
 
 - `docs/installation.md`: requirements, image selection, document root, setup.
 - `docs/tags.md`: tags, signatures, labels.
-- `docs/apache.md`, `docs/fpm.md`, `docs/road-runner.md`, `docs/frankenphp.md`, `docs/cli.md`: the flavor in use.
+- `docs/apache.md`, `docs/fpm.md`, `docs/road-runner.md`, `docs/frankenphp.md`, `docs/rapira.md`, `docs/cli.md`: the
+  flavor in use.
 - `docs/configuration.md`: startup sequence, application directory, Composer, migrations, hooks.
 - `docs/php.md`: variants, PHP settings and Xdebug; `docs/extensions.md`: adding extensions.
 - `docs/users.md`: permissions and runtime state; `docs/stopping.md`: health checks and stops.
@@ -53,7 +55,8 @@ another Yii Docker project's tags or configuration.
    required tools to the README variant table, and its web server to the flavor: `apache` serves HTTP itself, `fpm`
    needs a web server container that passes the entry script over FastCGI, `road-runner` serves HTTP itself through the
    application's RoadRunner worker, `frankenphp` serves HTTP itself and runs the entry script (a worker script in its
-   worker mode), `cli` serves nothing. Experimental Bake targets do not imply a published registry tag.
+   worker mode), `rapira` does the same (a Yii application needs `yii2-extensions/rapira` for its worker and dispatcher
+   modes), `cli` serves nothing. Experimental Bake targets do not imply a published registry tag.
 3. Inspect the application's bootstrap, lockfile, mounts and test commands before starting it. Determine what reads
    `YII_ENV`/`YII_DEBUG`; do not assume environment variables override PHP constants.
 4. Use the host UID:GID for Linux bind mounts. Account for hidden image files under a project mount and for the
@@ -129,6 +132,13 @@ These defaults look like faults but are image contracts; report them instead of 
   `FRANKENPHP_CONFIG`) that is set but ignored. `FRANKENPHP_MODE=worker` needs an entry script that calls
   `frankenphp_handle_request()`; such a script answers 500 in the default classic mode. A request still running
   `FRANKENPHP_STOP_TIMEOUT` seconds (default 7) after `docker stop` is cut and the container exits with status 143.
+- The `rapira` flavor uses the application's `rapira.toml` (or `RAPIRA_CONFIG`) as it is, and otherwise writes
+  `/run/yii2/rapira/rapira.toml` at every start from the `RAPIRA_*` variables, which Rapira itself does not read: they
+  change nothing in an application's own file. That file must listen on `0.0.0.0` and serve `[observability.probes]` on
+  `RAPIRA_STATUS_ADDRESS` (default `127.0.0.1:2114`), otherwise a published port does not reach it or the health check
+  fails. Rapira writes no access log and refuses no path: hidden files and other `.php` files reach the entry script. A
+  request still running `RAPIRA_STOP_TIMEOUT` seconds (default 7) after `docker stop` is cut and the container exits
+  with status 143.
 
 ## Clean up and report
 

@@ -7,14 +7,16 @@
 #   cli          PHP command line: console commands, queue workers, CI
 #   road-runner  RoadRunner serving HTTP on port 8080 through PHP worker processes
 #   frankenphp   FrankenPHP serving HTTP on port 8080, in classic or worker mode
+#   rapira       Rapira serving HTTP on port 8080, in classic, worker or dispatcher mode (no PHP 8.3)
 #
 # Variants: dev (development), prod (production), selected with BUILD_TYPE.
 # docker-bake.hcl builds one target per flavor, PHP version and variant.
 #
 # Build flow:
-#   upstream-php, upstream-frankenphp             the upstream image of the extension stages, selected with
-#                                                 PHP_UPSTREAM: the PHP-FPM image, or for the frankenphp flavor the
-#                                                 FrankenPHP image, whose binary is linked against its thread-safe PHP
+#   upstream-php, upstream-frankenphp,            the upstream image of the extension stages, selected with
+#   upstream-rapira                               PHP_UPSTREAM: the PHP-FPM image, or for the frankenphp and rapira
+#                                                 flavors the image of their server, whose binary is linked against its
+#                                                 thread-safe PHP
 #   ext-base -> ext-prod -> ext-dev               packages, the extensions of every variant, then those of dev and
 #                                                 Node.js; shared by the flavors built on the same upstream image
 #   php-rootfs                                    fpm, cli and road-runner root filesystem: toolchain purged, verified
@@ -22,14 +24,16 @@
 #   apache-json                                   native JSON log module, compiled against that Apache
 #   apache-rootfs                                 apache root filesystem: toolchain and Apache SDK purged, verified
 #   frankenphp-rootfs                             frankenphp root filesystem: php-rootfs, file capability removed
+#   rapira-rootfs                                 rapira root filesystem: php-rootfs, the Rapira binary checked
 #   php-files                                     PHP configuration and scripts that every flavor copies alike
 #   php-env -> fpm-env                            environment and labels shared by the flavors (metadata, no layer)
-#   apache, fpm, cli, road-runner, frankenphp     the root filesystem as one layer, then small configuration layers
+#   apache, fpm, cli, road-runner, frankenphp,    the root filesystem as one layer, then small configuration layers
+#   rapira
 #   final                                         default target of a plain docker build: the apache image
 #
 # The fpm, cli and road-runner images copy the same root filesystem stage, so when they are built together their first
-# layer is the same blob, which a host running two of them stores and pulls once. The frankenphp image has its own,
-# built on another upstream image.
+# layer is the same blob, which a host running two of them stores and pulls once. The frankenphp and rapira images have
+# their own, each built on another upstream image.
 #
 # Reproducible layers: two builds of the same sources and upstream images give the same layers, so a registry stores
 # and a host pulls only the layers whose content changed. docker-bake.hcl passes the constant SOURCE_DATE_EPOCH, which
@@ -47,8 +51,8 @@ ARG PHP_BASE_TAG=${PHP_VERSION}
 ARG PHP_EXTENSIONS="@composer apcu bcmath gd imagick intl opcache pcntl pdo_mysql pdo_pgsql redis sockets zip"
 ARG PHP_EXTENSIONS_DEV="xdebug"
 
-# Upstream image of the extension stages: php (the PHP-FPM image) or frankenphp (the FrankenPHP image, which the
-# frankenphp flavor needs); docker-bake.hcl passes frankenphp for that flavor.
+# Upstream image of the extension stages: php (the PHP-FPM image), or frankenphp or rapira (the image of that server,
+# which the flavor of the same name needs); docker-bake.hcl passes the name for those two flavors.
 ARG PHP_UPSTREAM=php
 
 # RoadRunner release of the road-runner flavor; docker-bake.hcl passes its ROADRUNNER_VERSION, keep both the same.
@@ -58,6 +62,10 @@ ARG ROADRUNNER_VERSION=3.5.0
 # FrankenPHP release of the frankenphp flavor (the upstream image dunglas/frankenphp:<version>-php<PHP>-trixie);
 # docker-bake.hcl passes its FRANKENPHP_VERSION, keep both the same. Dependabot does not track it either.
 ARG FRANKENPHP_VERSION=1.14.2
+
+# Rapira release of the rapira flavor (the upstream image ghcr.io/rapira-rs/rapira:<version>-php<PHP>-trixie);
+# docker-bake.hcl passes its RAPIRA_VERSION, keep both the same. Dependabot does not track it either.
+ARG RAPIRA_VERSION=0.12.0
 
 #------------------------------------------------------------------------------
 # Build Tools
@@ -78,6 +86,15 @@ FROM php:${PHP_BASE_TAG}-fpm-trixie AS upstream-php
 # The FrankenPHP image, whose binary is linked against the thread-safe PHP of that image (built from
 # php:<PHP>-zts-trixie, php:8.6-cli-trixie for 8.6): frankenphp
 FROM dunglas/frankenphp:${FRANKENPHP_VERSION}-php${PHP_BASE_TAG}-trixie AS upstream-frankenphp
+
+# The Rapira image, whose binary is linked against the thread-safe PHP of that image, for PHP 8.4 and newer: rapira
+FROM ghcr.io/rapira-rs/rapira:${RAPIRA_VERSION}-php${PHP_BASE_TAG}-trixie AS upstream-rapira
+
+# The extensions upstream adds beyond PHP_EXTENSIONS, removed before redis is built, which would depend on igbinary
+RUN for extension in igbinary pgsql; do \
+        rm -f "${PHP_INI_DIR}/conf.d/docker-php-ext-${extension}.ini" \
+            "$(php-config --extension-dir)/${extension}.so"; \
+    done
 
 #------------------------------------------------------------------------------
 # Base: the upstream image with the packages every flavor needs
@@ -155,7 +172,7 @@ FROM ext-${BUILD_TYPE} AS php-rootfs
 ARG BUILD_TYPE
 ARG DEBIAN_FRONTEND=noninteractive
 
-# Layer 07: tini, the init process of the cli, road-runner and frankenphp flavors (signals, orphaned processes)
+# Layer 07: tini, the init process of the cli, road-runner, frankenphp and rapira flavors (signals, orphaned processes)
 RUN apt-get update && apt-get install -y --no-install-recommends tini \
     && apt-get clean \
     && rm -rf /var/lib/apt/lists/*
@@ -250,6 +267,18 @@ RUN if [ ! -x /usr/local/bin/frankenphp ]; then \
     && rm -rf /app/public /config /data /etc/frankenphp/Caddyfile
 
 #==============================================================================
+# Root filesystem of the rapira flavor: php-rootfs on the Rapira image (PHP_UPSTREAM=rapira)
+#==============================================================================
+FROM php-rootfs AS rapira-rootfs
+
+# Layer 11: Rapira checked: it starts without any capability and with no-new-privileges, which the kernel refuses to a
+# binary with a file capability
+RUN if [ ! -x /usr/local/bin/rapira ]; then \
+        echo 'No Rapira binary: build with PHP_UPSTREAM=rapira.' >&2 && exit 1; \
+    fi \
+    && setpriv --reuid=www-data --regid=www-data --clear-groups --bounding-set=-all --no-new-privs rapira --version
+
+#==============================================================================
 # Files of every flavor: the PHP configuration of every process and of the variant, the entrypoint, yii2-home and the
 # extension installer
 #==============================================================================
@@ -273,7 +302,8 @@ ARG BUILD_TYPE
 ARG PHP_BASE_TAG
 # Exact PHP release of the upstream image, such as 8.5.14: CI reads it from that image; empty in a build without it
 ARG PHP_RELEASE=""
-# Thread model of the upstream PHP, nts or zts: docker-bake.hcl sets zts for PHP 8.6, the frankenphp stage for itself
+# Thread model of the upstream PHP, nts or zts: docker-bake.hcl sets zts for PHP 8.6, the stages of
+# frankenphp and rapira for themselves
 ARG PHP_THREAD_SAFETY="nts"
 ARG PHP_VERSION
 
@@ -291,7 +321,7 @@ ENV BUILD_TYPE=${BUILD_TYPE} \
 
 # Image metadata labels of every flavor; each flavor adds its title, description and flavor key. created, revision and
 # version come from docker-bake.hcl. base.name names the upstream PHP image; a flavor built on another upstream image
-# (frankenphp) sets it again.
+# (frankenphp, rapira) sets it again.
 LABEL io.github.yii2-extensions.build.type="${BUILD_TYPE}" \
     io.github.yii2-extensions.debian.version="trixie" \
     io.github.yii2-extensions.php.release="${PHP_RELEASE}" \
@@ -659,6 +689,67 @@ HEALTHCHECK --interval=30s --timeout=5s --start-period=40s --start-interval=1s -
 # flight finish and exits with 0. A request still running after FRANKENPHP_STOP_TIMEOUT seconds is cut and the
 # container exits with 143, within Docker's default 10-second grace period. A command given to docker run gets SIGTERM
 # itself.
+STOPSIGNAL SIGTERM
+
+#==============================================================================
+# rapira: Rapira serving HTTP on port 8080, in classic, worker or dispatcher mode
+#==============================================================================
+FROM php-env AS rapira
+
+ARG BUILD_TYPE
+ARG PHP_BASE_TAG
+ARG PHP_VERSION
+ARG RAPIRA_VERSION
+
+# Layer 01: Root filesystem as one layer: PHP, the extensions and the Rapira binary of the upstream image
+# hadolint ignore=DL3067
+COPY --from=rapira-rootfs / /
+COPY --from=php-files /usr/local/ /usr/local/
+
+# The entrypoint writes Rapira's configuration file from these for an application without its own, because Rapira
+# expands no variable (src/flavor/rapira/common/30-rapira.sh). RAPIRA_WORKER_COUNT, when unset, is one per CPU.
+ENV APP_BASE_DIR=/app \
+    APP_PUBLIC_DIR=public \
+    RAPIRA_HTTP_PORT=8080 \
+    RAPIRA_STATUS_ADDRESS=127.0.0.1:2114 \
+    RAPIRA_MODE=classic \
+    RAPIRA_MAX_REQUESTS=0 \
+    RAPIRA_STOP_TIMEOUT=7 \
+    RAPIRA_LOG_LEVEL=info
+
+# Layer 02: PHP configuration of the requests Rapira serves, in a directory only Rapira scans
+COPY src/etc/php/server.ini src/flavor/rapira/php/zz-rapira.ini /usr/local/etc/php/server.d/
+
+# Layer 03: Entrypoint library and healthcheck command, then the script that runs Rapira and bounds its stop
+# (RAPIRA_STOP_TIMEOUT)
+COPY src/script/common/ src/flavor/rapira/common/ /usr/local/lib/yii2-docker/common/
+COPY --chmod=0755 src/flavor/rapira/healthcheck.php /usr/local/bin/healthcheck
+COPY --chmod=0755 src/flavor/rapira/rapira.sh /usr/local/lib/yii2-docker/yii2-rapira
+
+LABEL io.github.yii2-extensions.flavor="rapira" \
+    io.github.yii2-extensions.php.thread-safety="zts" \
+    io.github.yii2-extensions.rapira.version="${RAPIRA_VERSION}" \
+    org.opencontainers.image.base.name="ghcr.io/rapira-rs/rapira:${RAPIRA_VERSION}-php${PHP_BASE_TAG}-trixie" \
+    org.opencontainers.image.description="Debian Trixie + PHP ${PHP_VERSION} ZTS + Rapira ${RAPIRA_VERSION} for Yii2 applications. Build type: ${BUILD_TYPE}" \
+    org.opencontainers.image.title="Yii2 Rapira Docker Image"
+
+# Default of APP_BASE_DIR
+WORKDIR /app
+
+# Rapira runs as www-data; --user <uid>:<gid> runs it as any user, --user root makes root initialize the container and
+# run Rapira as www-data
+# hadolint ignore=DL3066
+USER www-data
+
+# Default of RAPIRA_HTTP_PORT
+EXPOSE 8080
+
+# Asks Rapira's readiness probe whether a worker is ready; every second while the container starts, every 30 seconds
+# after
+HEALTHCHECK --interval=30s --timeout=5s --start-period=40s --start-interval=1s --retries=3 CMD ["healthcheck"]
+
+# A graceful stop: requests in flight finish and Rapira exits with 0. One still running after RAPIRA_STOP_TIMEOUT
+# seconds is cut and the container exits with 143, within Docker's default 10-second grace period.
 STOPSIGNAL SIGTERM
 
 #==============================================================================

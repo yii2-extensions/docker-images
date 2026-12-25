@@ -27,7 +27,7 @@ load helpers
 }
 
 @test "dev: runs composer install at startup when vendor/ is missing" {
-    only_for_flavors apache fpm road-runner frankenphp
+    only_for_flavors apache fpm road-runner frankenphp rapira
     only_for_variants dev
 
     run -0 run_app -- true

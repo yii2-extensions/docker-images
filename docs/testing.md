@@ -28,16 +28,17 @@ Tool references:
 
 The commands below do not publish images. Never use the `digest-*` targets for local validation.
 
-`docker-bake.hcl` is the single source of truth for flavors, PHP versions, the RoadRunner and FrankenPHP releases,
-variants and tags. Adding a PHP version is one entry in its `PHP` variable; an entry whose `base` differs from `version`
-(a release candidate, such as `<version>-rc`) is experimental, excluded from the default group, built only by naming its
-targets and never published. `latest` follows the `LATEST_PHP` variable, not the newest version. Targets are named
-`image-<flavor>-<php>-<variant>`, such as `image-apache-8-5-dev`. One Dockerfile, `src/Dockerfile`, builds every flavor
-from the same PHP and extension stages, which start from the upstream FrankenPHP image for `frankenphp` (the
-`PHP_UPSTREAM` build argument that `docker-bake.hcl` passes).
+`docker-bake.hcl` is the single source of truth for flavors, PHP versions, the RoadRunner, FrankenPHP and Rapira
+releases, variants and tags. Adding a PHP version is one entry in its `PHP` variable; an entry whose `base` differs from
+`version` (a release candidate, such as `<version>-rc`) is experimental, excluded from the default group, built only by
+naming its targets and never published. `latest` follows the `LATEST_PHP` variable, not the newest version. Targets are
+named `image-<flavor>-<php>-<variant>`, such as `image-apache-8-5-dev`. One Dockerfile, `src/Dockerfile`, builds every
+flavor from the same PHP and extension stages, which start from the upstream image of the server for `frankenphp` and
+`rapira` (the `PHP_UPSTREAM` build argument that `docker-bake.hcl` passes). The `UNSUPPORTED` variable of
+`docker-bake.hcl` names the flavors not built for a PHP version: `rapira` for 8.3.
 
 ```bash
-# Build every stable image (every flavor, PHP 8.3 to 8.6, all variants)
+# Build every stable image (every flavor, PHP 8.3 to 8.6, rapira from 8.4, all variants)
 docker buildx bake
 
 # Build one image and load it into the local image store
@@ -69,7 +70,7 @@ Continuous integration:
 
 | Workflow       | Trigger                                    | Purpose                                                                                                                                                            |
 | -------------- | ------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| `build.yml`    | Pull requests, pushes to `main`            | Builds every flavor and PHP version on both architectures and tests every image.                                                                                   |
+| `build.yml`    | Pull requests, pushes to `main`            | Builds every flavor for each PHP version it supports on both architectures and tests every image.                                                                  |
 | `release.yml`  | Tags `vX.Y.Z`, weekly schedule, manual run | Publishes and signs a release; the weekly run rebuilds the latest one and moves the rolling tags.                                                                  |
 | `cleanup.yml`  | Weekly schedule (Tuesdays), manual run     | Lists the image versions no tag reaches, older than 14 days; deletes them once switched on ([registry cleanup](#registry-cleanup)). Frozen tags are never removed. |
 | `quality.yml`  | Pull requests, pushes                      | Organization quality checks, Hadolint and ShellCheck.                                                                                                              |
@@ -137,7 +138,7 @@ project with that user. The image must exist locally; nothing is pushed or publi
 web server that the tests of an `fpm` image put in front of it, `nginx/nginx-unprivileged` pinned by digest in
 `tests/run.sh`, when it is not local yet (`CONTRACT_WEB_IMAGE` selects another). The tests of a `road-runner` image
 install the Composer packages of their RoadRunner worker from Packagist once per run, so they need network access; those
-of a `frankenphp` image need no package.
+of a `frankenphp` or `rapira` image need no package.
 
 Build an image and run the whole suite against it:
 
@@ -151,11 +152,13 @@ label (an image without it is an `apache` image of a release before the flavors)
 it is reported as skipped, as for the variants:
 
 ```bash
-docker buildx bake image-fpm-8-5-dev image-cli-8-5-dev image-road-runner-8-5-dev image-frankenphp-8-5-dev --load
+docker buildx bake image-fpm-8-5-dev image-cli-8-5-dev image-road-runner-8-5-dev image-frankenphp-8-5-dev \
+    image-rapira-8-5-dev --load
 bash tests/run.sh ghcr.io/yii2-extensions/fpm:8.5-debian-dev
 bash tests/run.sh ghcr.io/yii2-extensions/cli:8.5-debian-dev
 bash tests/run.sh ghcr.io/yii2-extensions/road-runner:8.5-debian-dev
 bash tests/run.sh ghcr.io/yii2-extensions/frankenphp:8.5-debian-dev
+bash tests/run.sh ghcr.io/yii2-extensions/rapira:8.5-debian-dev
 ```
 
 Run one file, or the tests whose name matches a pattern:
@@ -202,6 +205,12 @@ over its `public/index.php` and move the fixture's front controller to `public/f
 each request. Both use
 [`tests/frankenphp/slow.php`](https://github.com/yii2-extensions/docker-images/blob/main/tests/frankenphp/slow.php),
 whose slow requests may last longer than the grace period of `docker stop`.
+
+The tests of a `rapira` image talk HTTP to Rapira on port 8080 in the same way: most serve the fixture as it is, in the
+classic mode, and those of the other modes copy
+[`tests/rapira/worker.php`](https://github.com/yii2-extensions/docker-images/blob/main/tests/rapira/worker.php) or
+[`tests/rapira/dispatcher.php`](https://github.com/yii2-extensions/docker-images/blob/main/tests/rapira/dispatcher.php)
+over its `public/index.php`. They use the functions of the server itself, without `yii2-extensions/rapira`.
 
 The output has one line per test: `ok`, `not ok`, or `ok ... # skip` with the reason for a test that does not apply to
 the flavor or the variant. Below a failing test bats prints the failing line, what was expected and what was observed,
@@ -258,6 +267,7 @@ Each file of `tests/` covers one subject, and the name of each `@test` is the be
 | `cli.bats`           | The `cli` flavor and its commands                                    |
 | `road-runner.bats`   | The `road-runner` flavor and its RoadRunner worker                   |
 | `frankenphp.bats`    | The `frankenphp` flavor in its classic and worker modes              |
+| `rapira.bats`        | The `rapira` flavor in its classic, worker and dispatcher modes      |
 
 ### Write a test
 
@@ -274,7 +284,8 @@ Each file of `tests/` covers one subject, and the name of each `@test` is the be
 - For an `fpm` image, `start_app` and `start_container` also start the nginx web tier on a network of the test and set
   `HTTP_URL` to it, so the request helpers work the same for both web flavors. For a `road-runner` image they publish
   port 8080 (or the port of `ROADRUNNER_HTTP_ADDRESS`) only; the application needs the worker of `road-runner.bats`. For
-  a `frankenphp` image they publish port 8080 (or `FRANKENPHP_HTTP_PORT`) only, and the fixture serves as it is.
+  a `frankenphp` image they publish port 8080 (or `FRANKENPHP_HTTP_PORT`) only, and the fixture serves as it is; a
+  `rapira` image works the same with `RAPIRA_HTTP_PORT`.
 - `start_slow_request` sends a slow request and returns once PHP runs it (the fixture's marker, not a fixed wait);
   `finish_slow_request` collects its answer, and `stop_during_slow_request` stops the container in between.
 - Use `only_for_variants prod` (or `dev`) for a behavior of one variant only, and `only_for_flavors apache` (or
@@ -290,7 +301,7 @@ shaped like a Yii one, without dependencies, so Composer runs offline:
   JSON describing the request, the user that ran it, `YII_ENV`, `YII_DEBUG` and the effective PHP settings; it runs
   `slow.php` for `/slow`, for a web server that executes the entry script only, raises a PHP warning with `?warn=NAME`,
   and turns `display_errors` off first with `?display_errors=0`, as Yii's error handler does. The tests of the `fpm`,
-  `cli`, `road-runner` and `frankenphp` flavors rename `web/` to `public/`.
+  `cli`, `road-runner`, `frankenphp` and `rapira` flavors rename `web/` to `public/`.
 - `web/responses.php`: answers with an application error, cookies or its own Content-Security-Policy on request, for the
   checks that Apache passes them through.
 - `web/slow.php`: answers after `?seconds=` (three by default) of sleeping, or of computing with `?busy=1`, which a
@@ -306,6 +317,9 @@ shaped like a Yii one, without dependencies, so Composer runs offline:
   request, adding a header with the worker's boot id and the requests it has served (a failing boot with
   `FIXTURE_WORKER_FAILS=1`, a slow one with `FIXTURE_WORKER_BOOT_SECONDS`), and a copy of `slow.php` that accepts up to
   30 seconds, longer than the grace period of `docker stop`.
+- `rapira/worker.php`, `rapira/dispatcher.php` and `rapira/slow.php`, next to the fixture: the same for the worker mode
+  of `rapira.bats`, a dispatcher that answers with a JSON report of its own, and a copy of `slow.php` that accepts up to
+  30 seconds.
 - `yii`: a stand-in for the Yii console script that prints the command it received and the user that ran it, and fails
   when `FIXTURE_MIGRATION_FAILS=1`.
 

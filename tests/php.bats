@@ -122,7 +122,7 @@ variant_extensions() {
 }
 
 @test "dev: applies PHP_XDEBUG_START_WITH_REQUEST and PHP_XDEBUG_CONNECT_TIMEOUT_MS to web requests and docker exec" {
-    only_for_flavors apache fpm frankenphp
+    only_for_flavors apache fpm frankenphp rapira
     only_with_xdebug
     start_app PHP_XDEBUG_START_WITH_REQUEST=trigger PHP_XDEBUG_CONNECT_TIMEOUT_MS=50
 
@@ -172,14 +172,14 @@ variant_extensions() {
 }
 
 @test "reports the errors of PHP_ERROR_REPORTING in web requests, every level but deprecations by default" {
-    only_for_flavors apache fpm frankenphp
+    only_for_flavors apache fpm frankenphp rapira
     start_app
 
     assert_json "$(http_get /site/index)" '.ini.error_reporting == (.constants.E_ALL - .constants.E_DEPRECATED)'
 }
 
 @test "applies a custom PHP_ERROR_REPORTING to web requests, and refuses a value that is not an error level" {
-    only_for_flavors apache fpm frankenphp
+    only_for_flavors apache fpm frankenphp rapira
     start_app PHP_ERROR_REPORTING='E_ERROR | E_WARNING'
 
     assert_json "$(http_get /site/index)" '.ini.error_reporting == (.constants.E_ERROR + .constants.E_WARNING)'
@@ -195,7 +195,7 @@ variant_extensions() {
 }
 
 @test "displays PHP errors with PHP_DISPLAY_ERRORS=1 until the application turns display_errors off, as Yii does" {
-    only_for_flavors apache fpm frankenphp
+    only_for_flavors apache fpm frankenphp rapira
     start_app PHP_DISPLAY_ERRORS=1
 
     assert_contains "$(http_get '/site/index?warn=shown')" "fixture warning shown"
@@ -204,7 +204,7 @@ variant_extensions() {
 }
 
 @test "applies PHP_MEMORY_LIMIT to web requests" {
-    only_for_flavors apache fpm frankenphp
+    only_for_flavors apache fpm frankenphp rapira
 
     start_app PHP_MEMORY_LIMIT=192M
 
@@ -212,7 +212,7 @@ variant_extensions() {
 }
 
 @test "blocks the shell functions of PHP_DISABLE_FUNCTIONS in web requests, not in the CLI" {
-    only_for_flavors apache fpm frankenphp
+    only_for_flavors apache fpm frankenphp rapira
 
     start_app
 
@@ -224,7 +224,7 @@ variant_extensions() {
 }
 
 @test "applies a custom PHP_DISABLE_FUNCTIONS to web requests" {
-    only_for_flavors apache fpm frankenphp
+    only_for_flavors apache fpm frankenphp rapira
 
     start_app PHP_DISABLE_FUNCTIONS=shell_exec
 
@@ -233,7 +233,7 @@ variant_extensions() {
 }
 
 @test "starts with the defaults of its PHP files when every PHP variable they read is removed from the environment" {
-    only_for_flavors apache fpm cli frankenphp
+    only_for_flavors apache fpm cli frankenphp rapira
     local -a removed=()
     local name
 
